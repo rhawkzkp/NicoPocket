@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.2.0
+// @version      0.2.1
 // @description  PC版ニコニコ動画の視聴・検索・ランキングページをスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
@@ -9,6 +9,7 @@
 // @downloadURL  https://raw.githubusercontent.com/rhawkzkp/NicoPocket/main/NicoPocket.user.js
 // @run-at       document-start
 // @grant        GM_addStyle
+// @noframes
 // ==/UserScript==
 
 (function () {
