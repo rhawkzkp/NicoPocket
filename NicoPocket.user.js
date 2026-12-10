@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.2.1
+// @version      0.2.2
 // @description  PC版ニコニコ動画の視聴・検索・ランキングページをスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
@@ -9,6 +9,7 @@
 // @downloadURL  https://raw.githubusercontent.com/rhawkzkp/NicoPocket/main/NicoPocket.user.js
 // @run-at       document-start
 // @grant        GM_addStyle
+// @grant        unsafeWindow
 // @noframes
 // ==/UserScript==
 
@@ -60,15 +61,40 @@
       --sizes-common-header-in-view-height: 44px !important;
     }
 
-    /* プロフィール／お知らせメニュー展開時の body.position:fixed によるヘッダー押し上げを防止 */
+    /* プロフィール／お知らせメニュー展開時：背景スクロール抑止＋上部バーを y:0 に固定し隙間・消失を防止 */
+    html[data-nm-active="true"]:has(> body.CommonHeader-preventBodyScroll) {
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
+    }
+
     html[data-nm-active="true"] body.CommonHeader-preventBodyScroll {
       position: static !important;
       top: auto !important;
-      overflow-y: hidden !important;
+      left: auto !important;
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
     }
 
     html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader {
-      z-index: 2000 !important;
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      margin-bottom: 0 !important;
+      z-index: 2002 !important;
+    }
+
+    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader + header {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      z-index: 2001 !important;
+    }
+
+    /* 上部バー fixed 化に伴うメインコンテンツの 44px 押し上がり（背景ズレ）を防止 */
+    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader + header + main {
+      margin-top: 44px !important;
     }
 
     html[data-nm-active="true"] #root,
@@ -220,6 +246,13 @@
 
     html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg path {
       fill: currentColor !important;
+    }
+
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > span {
+      top: 2px !important;
+      right: 2px !important;
+      width: 7px !important;
+      height: 7px !important;
     }
 
     /* プロフィールアイコン外枠を28pxに詰めて右端へ寄せる */
@@ -816,8 +849,10 @@
       box-sizing: border-box !important;
     }
 
-    /* PC広告枠・空スペーサーを非表示 */
+    /* PC広告枠・ランキング内ニコニ広告枠（未ロード枠含む）・空スペーサーを非表示 */
     html[data-nm-page="ranking"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="ranking"] [class*="grid-tc_auto_440px"] > div:first-child > div > div[class*="pl_[calc({sizes.x5}"],
+    html[data-nm-page="ranking"] [class*="grid-tc_auto_440px"] > div:first-child > div > div:has([class*="serviceColor.nicoad"]),
     html[data-nm-page="ranking"] [class*="min-w_[468px]"],
     html[data-nm-page="ranking"] [class*="min-w_[728px]"],
     html[data-nm-page="ranking"] .z_docked:empty,
@@ -1713,50 +1748,193 @@
   document.addEventListener('fullscreenchange', syncFullscreenState);
   document.addEventListener('webkitfullscreenchange', syncFullscreenState);
 
-  const origPushState = history.pushState;
-  history.pushState = function () {
-    const res = origPushState.apply(this, arguments);
+  const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
+  function patchPageMethod(obj, prop, createWrapper) {
+    if (!obj || typeof obj[prop] !== 'function') return;
+    try {
+      const orig = obj[prop].bind(obj);
+      const wrapped = createWrapper(orig);
+      obj[prop] = typeof exportFunction === 'function' ? exportFunction(wrapped, obj) : wrapped;
+    } catch {
+      // ignore if host environment forbids patching
+    }
+  }
+
+  patchPageMethod(pageWin.history, 'pushState', (orig) => function () {
+    const res = orig.apply(this, arguments);
     syncPageType();
     return res;
-  };
-  const origReplaceState = history.replaceState;
-  history.replaceState = function () {
-    const res = origReplaceState.apply(this, arguments);
+  });
+  patchPageMethod(pageWin.history, 'replaceState', (orig) => function () {
+    const res = orig.apply(this, arguments);
     syncPageType();
     return res;
-  };
+  });
   window.addEventListener('popstate', syncPageType);
 
-  /* CommonHeader のプロフィール／お知らせ押下時に scrollUntilHeaderFixedTop が 44px 自動スクロールするのを抑止 */
-  let isCommonHeaderClick = false;
-  const origScrollBy = window.scrollBy.bind(window);
-  window.scrollBy = function () {
+  /* CommonHeader の通知・プロフィール押下時の scrollUntilHeaderFixedTop(44px自動スクロール) 抑止と相互排他 */
+  const CH_RIGHT_ROW_SEL =
+    '#CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child';
+  const CH_BELL_SEL =
+    `${CH_RIGHT_ROW_SEL} > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg))`;
+  const CH_PROFILE_SEL =
+    `${CH_RIGHT_ROW_SEL} > div:has(> div > img), ${CH_RIGHT_ROW_SEL} > div:has(> div > svg)`;
+  const CH_OPEN_PANEL_SEL =
+    '#CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty)';
+
+  let commonHeaderScrollGuardUntil = 0;
+  let savedCommonHeaderScroll = null;
+  let savedScrollExpireTimer = null;
+  let pendingCommonHeaderClick = false;
+  let activeCommonHeaderTrigger = null;
+  let isProgrammaticCommonHeaderClose = false;
+
+  patchPageMethod(pageWin, 'scrollBy', (orig) => function () {
     if (
-      isCommonHeaderClick &&
+      Date.now() < commonHeaderScrollGuardUntil &&
       document.documentElement.getAttribute('data-nm-active') === 'true'
     ) {
       return;
     }
-    return origScrollBy.apply(window, arguments);
-  };
+    return orig.apply(this, arguments);
+  });
+
+  function getEventElement(target) {
+    if (!target) return null;
+    if (typeof target.closest === 'function') return target;
+    return target.parentElement || null;
+  }
+
+  function restoreCommonHeaderScrollIfMoved() {
+    if (!savedCommonHeaderScroll) return;
+    if (
+      Math.abs(window.scrollY - savedCommonHeaderScroll.y) >= 1 ||
+      Math.abs(window.scrollX - savedCommonHeaderScroll.x) >= 1
+    ) {
+      window.scrollTo(savedCommonHeaderScroll.x, savedCommonHeaderScroll.y);
+    }
+  }
+
+  function closeCommonHeaderPanel() {
+    if (!document.body || !document.body.classList.contains('CommonHeader-preventBodyScroll')) return;
+
+    let trigger = null;
+    if (activeCommonHeaderTrigger === 'bell') {
+      trigger = document.querySelector(CH_BELL_SEL);
+    } else if (activeCommonHeaderTrigger === 'profile') {
+      trigger = document.querySelector(CH_PROFILE_SEL);
+    }
+    if (!trigger) {
+      const panel = document.querySelector(CH_OPEN_PANEL_SEL);
+      const isOshirase = Boolean(
+        panel && panel.querySelector('a[href*="oshirase"], a[href*="inform.nicovideo.jp"]')
+      );
+      trigger = document.querySelector(isOshirase ? CH_BELL_SEL : CH_PROFILE_SEL);
+    }
+    if (!trigger) return;
+
+    commonHeaderScrollGuardUntil = Date.now() + 300;
+    isProgrammaticCommonHeaderClose = true;
+    try {
+      trigger.click();
+    } finally {
+      isProgrammaticCommonHeaderClose = false;
+    }
+  }
 
   document.addEventListener(
     'click',
     (e) => {
+      if (isProgrammaticCommonHeaderClose) return;
+      if (document.documentElement.getAttribute('data-nm-active') !== 'true') return;
+      const el = getEventElement(e.target);
+      if (!el) return;
+
+      if (el.closest('#CommonHeader .nico-CommonHeaderRoot')) {
+        commonHeaderScrollGuardUntil = Date.now() + 300;
+        const isPanelOpen = Boolean(
+          document.body && document.body.classList.contains('CommonHeader-preventBodyScroll')
+        );
+        const bellEl = el.closest(CH_BELL_SEL);
+        const profEl = el.closest(CH_PROFILE_SEL);
+
+        if (bellEl || profEl || el.closest(CH_RIGHT_ROW_SEL)) {
+          if (!isPanelOpen) {
+            savedCommonHeaderScroll = { x: window.scrollX, y: window.scrollY };
+            clearTimeout(savedScrollExpireTimer);
+            savedScrollExpireTimer = setTimeout(() => {
+              if (!document.body || !document.body.classList.contains('CommonHeader-preventBodyScroll')) {
+                savedCommonHeaderScroll = null;
+                activeCommonHeaderTrigger = null;
+              }
+            }, 500);
+          }
+          pendingCommonHeaderClick = true;
+          if (bellEl) {
+            activeCommonHeaderTrigger = isPanelOpen && activeCommonHeaderTrigger === 'bell' ? null : 'bell';
+          } else if (profEl) {
+            activeCommonHeaderTrigger = isPanelOpen && activeCommonHeaderTrigger === 'profile' ? null : 'profile';
+          }
+        }
+        return;
+      }
+
       if (
-        document.documentElement.getAttribute('data-nm-active') === 'true' &&
-        e.target &&
-        typeof e.target.closest === 'function' &&
-        e.target.closest('#CommonHeader .nico-CommonHeaderRoot > div > div:last-child')
+        el.closest('#CommonHeader + header') &&
+        document.body &&
+        document.body.classList.contains('CommonHeader-preventBodyScroll')
       ) {
-        isCommonHeaderClick = true;
-        setTimeout(() => {
-          isCommonHeaderClick = false;
-        }, 0);
+        closeCommonHeaderPanel();
       }
     },
     true
   );
+
+  document.addEventListener(
+    'click',
+    () => {
+      if (!pendingCommonHeaderClick) return;
+      pendingCommonHeaderClick = false;
+      restoreCommonHeaderScrollIfMoved();
+    },
+    false
+  );
+
+  let bodyObserverAttached = false;
+  let wasPreventBodyScroll = false;
+  function setupBodyScrollClassObserver() {
+    if (bodyObserverAttached || !document.body) return;
+    bodyObserverAttached = true;
+    wasPreventBodyScroll = document.body.classList.contains('CommonHeader-preventBodyScroll');
+    const bodyObserver = new MutationObserver(() => {
+      if (!document.body) return;
+      const isPrevent = document.body.classList.contains('CommonHeader-preventBodyScroll');
+      if (isPrevent && !wasPreventBodyScroll) {
+        clearTimeout(savedScrollExpireTimer);
+        restoreCommonHeaderScrollIfMoved();
+      } else if (!isPrevent && wasPreventBodyScroll) {
+        const target = savedCommonHeaderScroll;
+        savedCommonHeaderScroll = null;
+        activeCommonHeaderTrigger = null;
+        if (target) {
+          const restore = () => {
+            if (Math.abs(window.scrollY - target.y) >= 1 || Math.abs(window.scrollX - target.x) >= 1) {
+              window.scrollTo(target.x, target.y);
+            }
+          };
+          Promise.resolve().then(restore);
+          requestAnimationFrame(restore);
+        }
+      }
+      wasPreventBodyScroll = isPrevent;
+    });
+    bodyObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['class']
+    });
+  }
+  setupBodyScrollClassObserver();
 
   function syncCommentListState() {
     if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
@@ -2002,10 +2180,13 @@
       syncPageType();
       if (location.href !== lastUrl) {
         lastUrl = location.href;
+        savedCommonHeaderScroll = null;
+        activeCommonHeaderTrigger = null;
         document.querySelectorAll('[data-nm-dismissed="true"]').forEach((el) => {
           el.removeAttribute('data-nm-dismissed');
         });
       }
+      setupBodyScrollClassObserver();
       syncFullscreenState();
       syncCommentListState();
       setupContentTreeToggle();
