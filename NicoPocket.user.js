@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.1.0
-// @description  PC版ニコニコ動画の視聴・検索ページをスマホ向けに最適化
+// @version      0.2.0
+// @description  PC版ニコニコ動画の視聴・検索・ランキングページをスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
 // @updateURL    https://raw.githubusercontent.com/rhawkzkp/NicoPocket/main/NicoPocket.user.js
@@ -19,13 +19,21 @@
     if (/^\/(search|tag|search_shorts|series_search|mylist_search|user_search)(\/|$)/.test(pathname)) {
       return 'search';
     }
+    if (/^\/ranking(\/|$)/.test(pathname)) return 'ranking';
     return 'other';
   }
 
   function syncPageType() {
     const type = detectPageType(location.pathname);
-    if (document.documentElement.getAttribute('data-nm-page') !== type) {
-      document.documentElement.setAttribute('data-nm-page', type);
+    const docEl = document.documentElement;
+    if (docEl.getAttribute('data-nm-page') !== type) {
+      docEl.setAttribute('data-nm-page', type);
+    }
+    const isActive = type !== 'other';
+    if (isActive && docEl.getAttribute('data-nm-active') !== 'true') {
+      docEl.setAttribute('data-nm-active', 'true');
+    } else if (!isActive && docEl.hasAttribute('data-nm-active')) {
+      docEl.removeAttribute('data-nm-active');
     }
     return type;
   }
@@ -35,12 +43,10 @@
 
   GM_addStyle(`
     /* =========================================
-       1. 共通（視聴・検索ページ）：横はみ出し＆メニュー開閉時のガタつき防止
+       1. 共通（視聴・検索・ランキング）：横はみ出し＆メニュー開閉時のズレ防止
        ========================================= */
-    html[data-nm-page="watch"],
-    html[data-nm-page="watch"] body,
-    html[data-nm-page="search"],
-    html[data-nm-page="search"] body {
+    html[data-nm-active="true"],
+    html[data-nm-active="true"] body {
       width: 100% !important;
       max-width: 100% !important;
       min-width: 0 !important;
@@ -53,10 +59,19 @@
       --sizes-common-header-in-view-height: 44px !important;
     }
 
-    html[data-nm-page="watch"] #root,
-    html[data-nm-page="watch"] #root > div,
-    html[data-nm-page="search"] #root,
-    html[data-nm-page="search"] #root > div {
+    /* プロフィール／お知らせメニュー展開時の body.position:fixed によるヘッダー押し上げを防止 */
+    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll {
+      position: static !important;
+      top: auto !important;
+      overflow-y: hidden !important;
+    }
+
+    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader {
+      z-index: 2000 !important;
+    }
+
+    html[data-nm-active="true"] #root,
+    html[data-nm-active="true"] #root > div {
       --page-scrollbar-width: 0px !important;
       --sizes-web-drawer-current-width: 0px !important;
       width: 100% !important;
@@ -66,11 +81,10 @@
     }
 
     /* =========================================
-       2. 共通：上部バーの完全1本化（ログイン／未ログイン両対応・上部告知バナー除外）
-       [≡] [ニコニコ動画] [検索] [プロフィール(右端揃え)]
+       2. 共通：上部バーの完全1本化（ログイン／未ログイン両対応・通知ベル復帰）
+       [≡] [ニコニコ動画] [検索] [通知] [プロフィール(右端揃え)]
        ========================================= */
-    html[data-nm-page="watch"] #CommonHeader,
-    html[data-nm-page="search"] #CommonHeader {
+    html[data-nm-active="true"] #CommonHeader {
       position: relative !important;
       top: auto !important;
       left: 0 !important;
@@ -89,8 +103,7 @@
       z-index: 102 !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot {
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot {
       position: relative !important;
       width: 100% !important;
       height: 44px !important;
@@ -101,27 +114,22 @@
       pointer-events: none !important;
     }
 
-    /* 上部の告知バナー（20周年バナー等）や空スペーサーを完全に非表示にしてアイコン押し下げを防止 */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:empty,
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a > img),
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="header_top_priority"]),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:empty,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a > img),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="header_top_priority"]) {
+    /* 上部の告知バナー（20周年バナー等）や空スペーサーを非表示にしてアイコン押し下げを防止 */
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:empty,
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a > img),
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="header_top_priority"]) {
       display: none !important;
       pointer-events: none !important;
     }
 
     /* クリック展開メニュー等は正常に操作可能にする */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty) {
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty) {
       pointer-events: auto !important;
       overflow: visible !important;
     }
 
-    /* メイン行本体（cmnhd_ref付きロゴを持つ行のみ）を最上部(top: 0)に絶対固定してズレを完全に防ぐ */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) {
+    /* メイン行本体（cmnhd_ref付きロゴを持つ行のみ）を最上部(top: 0)に固定 */
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) {
       position: absolute !important;
       top: 0 !important;
       left: 0 !important;
@@ -143,14 +151,12 @@
     }
 
     /* 左ブロック（テレビちゃん＋ニコニコ文字ロゴ）は非表示 */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child {
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child {
       display: none !important;
     }
 
-    /* 右ブロック（プロフィール） */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child {
+    /* 右ブロック（通知ベル＋プロフィール） */
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child {
       position: relative !important;
       top: auto !important;
       right: auto !important;
@@ -165,7 +171,7 @@
       justify-content: flex-end !important;
       padding: 0 !important;
       margin: 0 !important;
-      gap: 0 !important;
+      gap: 4px !important;
       border: none !important;
       box-shadow: none !important;
       background: transparent !important;
@@ -173,19 +179,51 @@
       pointer-events: auto !important;
     }
 
-    /* ログイン時に右ブロックへ追加される通知ベルと「P登録」リンクを非表示 */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)),
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > a,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > a {
+    /* プレミアム登録リンク(a)は非表示 */
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > a {
       display: none !important;
     }
 
+    /* 通知ベルを28px透明アイコンボタンとして配置（ライト/ダーク両対応） */
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) {
+      position: relative !important;
+      top: auto !important;
+      right: auto !important;
+      left: auto !important;
+      bottom: auto !important;
+      transform: none !important;
+      width: 28px !important;
+      min-width: 28px !important;
+      max-width: 28px !important;
+      height: 28px !important;
+      min-height: 28px !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      border: none !important;
+      border-radius: 50% !important;
+      background: transparent !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      cursor: pointer !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg {
+      width: 20px !important;
+      height: 20px !important;
+      display: block !important;
+      color: var(--colors-action-text-on-base, #252525) !important;
+      fill: var(--colors-action-text-on-base, #252525) !important;
+    }
+
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg path {
+      fill: currentColor !important;
+    }
+
     /* プロフィールアイコン外枠を28pxに詰めて右端へ寄せる */
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img),
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img),
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) {
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img),
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) {
       position: relative !important;
       top: auto !important;
       right: auto !important;
@@ -207,10 +245,8 @@
       justify-content: center !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child,
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child {
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child,
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child {
       width: 28px !important;
       height: 28px !important;
       min-width: 28px !important;
@@ -226,10 +262,8 @@
       border-radius: 50% !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child > img,
-    html[data-nm-page="watch"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child > svg,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child > img,
-    html[data-nm-page="search"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child > svg {
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child > img,
+    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child > svg {
       width: 28px !important;
       height: 28px !important;
       min-width: 28px !important;
@@ -239,8 +273,7 @@
     }
 
     /* 2段目(header)を1本バーの本体にする */
-    html[data-nm-page="watch"] #CommonHeader + header,
-    html[data-nm-page="search"] #CommonHeader + header {
+    html[data-nm-active="true"] #CommonHeader + header {
       position: relative !important;
       top: auto !important;
       left: 0 !important;
@@ -251,13 +284,17 @@
       min-height: 44px !important;
       padding-left: 8px !important;
       padding-right: 42px !important;
-      gap: 6px !important;
+      gap: 5px !important;
       z-index: 101 !important;
       box-sizing: border-box !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header > button[aria-label="サイドメニューを開く"],
-    html[data-nm-page="search"] #CommonHeader + header > button[aria-label="サイドメニューを開く"] {
+    /* ログイン時（通知ベルあり）は右側余白を広げてアイコン重なりを防止 */
+    html[data-nm-active="true"]:has(#CommonHeader .nico-CommonHeaderRoot > div > div:last-child > div > svg) #CommonHeader + header {
+      padding-right: 72px !important;
+    }
+
+    html[data-nm-active="true"] #CommonHeader + header > button[aria-label="サイドメニューを開く"] {
       width: 28px !important;
       min-width: 28px !important;
       height: 28px !important;
@@ -268,23 +305,20 @@
       flex-shrink: 0 !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header > a[title="ニコニコ動画"],
-    html[data-nm-page="search"] #CommonHeader + header > a[title="ニコニコ動画"] {
+    html[data-nm-active="true"] #CommonHeader + header > a[title="ニコニコ動画"] {
       margin-left: 0 !important;
       flex-shrink: 0 !important;
       display: flex !important;
       align-items: center !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header > a[title="ニコニコ動画"] svg,
-    html[data-nm-page="search"] #CommonHeader + header > a[title="ニコニコ動画"] svg {
-      width: 78px !important;
-      min-width: 78px !important;
+    html[data-nm-active="true"] #CommonHeader + header > a[title="ニコニコ動画"] svg {
+      width: 72px !important;
+      min-width: 72px !important;
       height: 14px !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header > div:nth-of-type(1),
-    html[data-nm-page="search"] #CommonHeader + header > div:nth-of-type(1) {
+    html[data-nm-active="true"] #CommonHeader + header > div:nth-of-type(1) {
       margin-left: 2px !important;
       flex: 1 1 0% !important;
       width: 0 !important;
@@ -292,29 +326,22 @@
       max-width: none !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form,
-    html[data-nm-page="search"] #CommonHeader + header form {
+    html[data-nm-active="true"] #CommonHeader + header form {
       min-width: 0 !important;
       max-width: 100% !important;
       width: 100% !important;
       height: 28px !important;
       overflow: hidden !important;
-      outline: none !important;
-      box-shadow: none !important;
-      border-color: transparent !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form [data-scope="combobox"],
-    html[data-nm-page="watch"] #CommonHeader + header form [data-scope="combobox"] > div,
-    html[data-nm-page="search"] #CommonHeader + header form [data-scope="combobox"],
-    html[data-nm-page="search"] #CommonHeader + header form [data-scope="combobox"] > div {
+    html[data-nm-active="true"] #CommonHeader + header form [data-scope="combobox"],
+    html[data-nm-active="true"] #CommonHeader + header form [data-scope="combobox"] > div {
       min-width: 0 !important;
       max-width: 100% !important;
       flex: 1 1 0% !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form input,
-    html[data-nm-page="search"] #CommonHeader + header form input {
+    html[data-nm-active="true"] #CommonHeader + header form input {
       width: 100% !important;
       min-width: 0 !important;
       font-size: 12px !important;
@@ -323,23 +350,13 @@
       box-sizing: border-box !important;
     }
 
-    /* 検索ボックスにカーソルを当てたときの右側ハイライト・フォーカス枠・影をすべて無効化 */
-    html[data-nm-page="watch"] #CommonHeader + header form,
-    html[data-nm-page="watch"] #CommonHeader + header form *,
-    html[data-nm-page="watch"] #CommonHeader + header form:focus,
-    html[data-nm-page="watch"] #CommonHeader + header form:focus-within,
-    html[data-nm-page="watch"] #CommonHeader + header form *:focus,
-    html[data-nm-page="watch"] #CommonHeader + header form *:focus-visible,
-    html[data-nm-page="watch"] #CommonHeader + header form *:focus-within,
-    html[data-nm-page="watch"] #CommonHeader + header form [data-focus],
-    html[data-nm-page="search"] #CommonHeader + header form,
-    html[data-nm-page="search"] #CommonHeader + header form *,
-    html[data-nm-page="search"] #CommonHeader + header form:focus,
-    html[data-nm-page="search"] #CommonHeader + header form:focus-within,
-    html[data-nm-page="search"] #CommonHeader + header form *:focus,
-    html[data-nm-page="search"] #CommonHeader + header form *:focus-visible,
-    html[data-nm-page="search"] #CommonHeader + header form *:focus-within,
-    html[data-nm-page="search"] #CommonHeader + header form [data-focus] {
+    /* 検索ボックスのフォーカス枠・影・ハイライトを無効化 */
+    html[data-nm-active="true"] #CommonHeader + header form,
+    html[data-nm-active="true"] #CommonHeader + header form *,
+    html[data-nm-active="true"] #CommonHeader + header form::before,
+    html[data-nm-active="true"] #CommonHeader + header form::after,
+    html[data-nm-active="true"] #CommonHeader + header form *::before,
+    html[data-nm-active="true"] #CommonHeader + header form *::after {
       outline: none !important;
       outline-width: 0 !important;
       outline-color: transparent !important;
@@ -348,21 +365,8 @@
       -webkit-tap-highlight-color: transparent !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form::before,
-    html[data-nm-page="watch"] #CommonHeader + header form::after,
-    html[data-nm-page="watch"] #CommonHeader + header form *::before,
-    html[data-nm-page="watch"] #CommonHeader + header form *::after,
-    html[data-nm-page="search"] #CommonHeader + header form::before,
-    html[data-nm-page="search"] #CommonHeader + header form::after,
-    html[data-nm-page="search"] #CommonHeader + header form *::before,
-    html[data-nm-page="search"] #CommonHeader + header form *::after {
-      outline: none !important;
-      box-shadow: none !important;
-    }
-
     /* 検索入力クリア(✕)ボタンのサイズ調整 */
-    html[data-nm-page="watch"] #CommonHeader + header form button[aria-label="入力値を削除"],
-    html[data-nm-page="search"] #CommonHeader + header form button[aria-label="入力値を削除"] {
+    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="入力値を削除"] {
       width: 20px !important;
       min-width: 20px !important;
       height: 20px !important;
@@ -371,14 +375,12 @@
       background: transparent !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form button[aria-label="入力値を削除"] svg,
-    html[data-nm-page="search"] #CommonHeader + header form button[aria-label="入力値を削除"] svg {
+    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="入力値を削除"] svg {
       width: 14px !important;
       height: 14px !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form button[aria-label="検索"],
-    html[data-nm-page="search"] #CommonHeader + header form button[aria-label="検索"] {
+    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="検索"] {
       flex-shrink: 0 !important;
       height: 28px !important;
       padding-left: 8px !important;
@@ -386,21 +388,18 @@
       background-color: var(--colors-action-base) !important;
     }
 
-    html[data-nm-page="watch"] #CommonHeader + header form button[aria-label="検索"] svg,
-    html[data-nm-page="search"] #CommonHeader + header form button[aria-label="検索"] svg {
+    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="検索"] svg {
       width: 16px !important;
       height: 16px !important;
     }
 
     /* 検索候補ドロップダウンもスマホ画面幅に収める */
-    html[data-nm-page="watch"] [data-scope="combobox"][data-part="positioner"],
-    html[data-nm-page="search"] [data-scope="combobox"][data-part="positioner"] {
+    html[data-nm-active="true"] [data-scope="combobox"][data-part="positioner"] {
       max-width: calc(100vw - 16px) !important;
       z-index: 15000 !important;
     }
 
-    html[data-nm-page="watch"] [data-scope="combobox"][data-part="content"],
-    html[data-nm-page="search"] [data-scope="combobox"][data-part="content"] {
+    html[data-nm-active="true"] [data-scope="combobox"][data-part="content"] {
       max-width: calc(100vw - 16px) !important;
       max-height: 50dvh !important;
       overflow-y: auto !important;
@@ -409,8 +408,7 @@
     }
 
     /* 右端の宣伝バナー領域を非表示 */
-    html[data-nm-page="watch"] #CommonHeader + header > div:last-child,
-    html[data-nm-page="search"] #CommonHeader + header > div:last-child {
+    html[data-nm-active="true"] #CommonHeader + header > div:last-child {
       display: none !important;
     }
 
@@ -426,13 +424,15 @@
     }
 
     /* =========================================
-       4. 検索ページ：左サイドバー削除・ニコニ広告非表示・1カラム最適化
+       4. 検索・ランキング共通：左サイドバー折りたたみ ＆ ドロワー化
        ========================================= */
-    html[data-nm-page="search"] main > nav[class*="miniWidth"] {
+    html[data-nm-page="search"] main > nav[class*="miniWidth"],
+    html[data-nm-page="ranking"] main > nav[class*="miniWidth"] {
       display: none !important;
     }
 
-    html[data-nm-page="search"] main > nav:not([class*="miniWidth"]) {
+    html[data-nm-page="search"] main > nav:not([class*="miniWidth"]),
+    html[data-nm-page="ranking"] main > nav:not([class*="miniWidth"]) {
       position: fixed !important;
       top: 44px !important;
       left: 0 !important;
@@ -440,6 +440,10 @@
       z-index: 1500 !important;
       box-shadow: 4px 0 24px rgba(0, 0, 0, 0.7) !important;
     }
+
+    /* =========================================
+       4-2. 検索ページ：ニコニ広告非表示・1カラム最適化
+       ========================================= */
 
     /* 検索結果内のニコニ広告カードを完全非表示 */
     html[data-nm-page="search"] [data-anchor-detail="nicoad"],
@@ -558,8 +562,10 @@
     }
 
     html[data-nm-page="search"] .grid-area_main > div:first-child button {
-      height: 30px !important;
+      height: 28px !important;
+      padding: 0 10px !important;
       font-size: 12px !important;
+      white-space: nowrap !important;
     }
 
     html[data-nm-page="search"] .grid-area_main > div:first-child [data-part="value-text"] {
@@ -718,28 +724,52 @@
       width: 100% !important;
     }
 
-    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [class*="d_grid"]:not([data-scope="radio-group"]) {
+    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [class*="d_grid"]:not([data-scope="radio-group"]),
+    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [class*="grid-af_column"] {
+      display: grid !important;
+      grid-auto-flow: row !important;
+      grid-auto-columns: minmax(0, 1fr) !important;
       grid-template-columns: minmax(0, 1fr) !important;
-      gap: 10px !important;
+      grid-auto-rows: auto !important;
+      height: auto !important;
+      max-height: none !important;
+      padding: 0 !important;
+      gap: 14px !important;
+      overflow-y: visible !important;
+    }
+
+    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [class*="pos_sticky"] {
+      position: static !important;
+      padding: 0 0 4px 0 !important;
+      z-index: auto !important;
     }
 
     html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [data-scope="radio-group"],
     html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [data-scope="radio-group"] > div,
     html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [role="radiogroup"] {
       display: flex !important;
+      flex-direction: row !important;
       flex-wrap: wrap !important;
-      gap: 6px !important;
+      gap: 6px 12px !important;
     }
 
     html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [data-scope="radio-group"][data-part="item"],
     html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] label {
-      min-height: 32px !important;
+      min-height: 30px !important;
       display: inline-flex !important;
+      flex-wrap: nowrap !important;
       align-items: center !important;
+      gap: 6px !important;
+      width: auto !important;
       max-width: 100% !important;
     }
 
-    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [class*="d_flex"] {
+    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [data-scope="radio-group"][data-part="item-control"],
+    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [data-part="item-control"] {
+      flex-shrink: 0 !important;
+    }
+
+    html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] [class*="d_flex"]:not([data-scope="radio-group"][data-part="item"]):not(label) {
       flex-wrap: wrap !important;
       gap: 6px !important;
     }
@@ -762,6 +792,115 @@
     html[data-nm-page="search"] [data-scope="dialog"][data-part="content"] button {
       max-width: 100% !important;
       min-height: 34px !important;
+    }
+
+    /* =========================================
+       4-3. ランキングページ：1カラム化 ＆ ジャンル横スクロール化
+       ========================================= */
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"],
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 8px 10px 24px 10px !important;
+      box-sizing: border-box !important;
+      display: block !important;
+    }
+
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section,
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    /* PC広告枠・空スペーサーを非表示 */
+    html[data-nm-page="ranking"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="ranking"] [class*="min-w_[468px]"],
+    html[data-nm-page="ranking"] [class*="min-w_[728px]"],
+    html[data-nm-page="ranking"] .z_docked:empty,
+    html[data-nm-page="ranking"] div[class*="py_x1_5"]:empty {
+      display: none !important;
+    }
+
+    /* ジャンル一覧を1行の横スクロールバーに圧縮 */
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child {
+      display: block !important;
+      width: 100% !important;
+      margin-bottom: 4px !important;
+    }
+
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child {
+      width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child > div {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+      gap: 6px !important;
+      padding-bottom: 2px !important;
+    }
+
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child > div::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child > div > * {
+      flex-shrink: 0 !important;
+      height: 30px !important;
+      padding: 0 12px !important;
+      font-size: 12px !important;
+    }
+
+    /* 2カラムランキングを1カラム化 */
+    html[data-nm-page="ranking"] [class*="grid-tc_auto_440px"] {
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 16px !important;
+      width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="ranking"] [class*="grid-tc_auto_440px"] > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    /* ランキング動画カードのモバイル最適化 */
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] {
+      --video-media-object-thumbnail-width: clamp(120px, 38vw, 152px) !important;
+      --video-media-object-thumbnail-height: calc(var(--video-media-object-thumbnail-width) * 9 / 16) !important;
+      grid-template-columns: var(--video-media-object-thumbnail-width) minmax(0, 1fr) !important;
+      gap: 10px !important;
+      align-items: start !important;
+    }
+
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child {
+      max-height: none !important;
+      height: auto !important;
+      min-width: 0 !important;
+      gap: 4px !important;
+    }
+
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p {
+      font-size: 13px !important;
+      line-height: 1.35 !important;
+    }
+
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"] {
+      display: none !important;
+    }
+
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] time,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] p,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
+      font-size: 11px !important;
     }
 
     /* =========================================
@@ -1265,8 +1404,127 @@
       box-sizing: border-box !important;
     }
 
-    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has([aria-label*="動画の詳細情報"]) ~ * {
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has([aria-label*="動画の詳細情報"]) ~ *:not(:has(a[data-anchor-area="series"])):not(:has(a[href*="commons.nicovideo.jp"])) {
       display: none !important;
+    }
+
+    /* シリーズ情報カード（動画詳細の下）のモバイル最適化 */
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) > div:first-child {
+      gap: 10px !important;
+      padding: 10px !important;
+      align-items: center !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) img[class*="w_thumbnail"] {
+      width: 108px !important;
+      min-width: 108px !important;
+      max-width: 108px !important;
+      height: auto !important;
+      flex-shrink: 0 !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) > div:first-child > div:last-child {
+      min-width: 0 !important;
+      flex: 1 1 0% !important;
+      gap: 6px !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) > div:first-child > div:last-child > a {
+      font-size: 13px !important;
+      line-height: 1.35 !important;
+      overflow-wrap: anywhere !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) a[data-anchor-detail="first"] {
+      height: auto !important;
+      min-height: 28px !important;
+      padding: 4px 10px !important;
+      font-size: 11px !important;
+      line-height: 1.25 !important;
+      white-space: normal !important;
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) > div:nth-child(2) {
+      padding: 8px 10px !important;
+      gap: 4px !important;
+      font-size: 12px !important;
+      line-height: 1.35 !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) > div:nth-child(2) > div {
+      flex-wrap: wrap !important;
+      min-width: 0 !important;
+      gap: 2px 6px !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > div:has(a[data-anchor-area="series"]) > div:nth-child(2) a {
+      min-width: 0 !important;
+      overflow-wrap: anywhere !important;
+    }
+
+    /* 親作品・子作品セクション（デフォルト折りたたみ・ヘッダタップで展開） */
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"]) {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 10px 12px !important;
+      gap: 8px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"]) > div:first-child {
+      gap: 8px !important;
+      flex-wrap: wrap !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"]) > div:first-child h1 {
+      font-size: 13px !important;
+      line-height: 1.3 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      gap: 4px !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"])[data-nm-tree-has-body="true"] > div:first-child {
+      cursor: pointer !important;
+      user-select: none !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"])[data-nm-tree-has-body="true"] > div:first-child h1::after {
+      content: "▾" !important;
+      font-size: 11px !important;
+      opacity: 0.75 !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"])[data-nm-tree-has-body="true"][data-nm-tree-open="true"] > div:first-child h1::after {
+      content: "▴" !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"]) > div:first-child a[data-anchor-area="content_tree"] {
+      height: 28px !important;
+      min-height: 28px !important;
+      padding: 0 10px !important;
+      font-size: 11px !important;
+      flex-shrink: 0 !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"]):not([data-nm-tree-open="true"]) > :not(:first-child) {
+      display: none !important;
+    }
+
+    html[data-nm-page="watch"] div[class*="grid-area_[bottom]"] > section:has(a[href*="commons.nicovideo.jp"]) > :not(:first-child) {
+      max-width: 100% !important;
+      min-width: 0 !important;
     }
 
     html[data-nm-page="watch"] .PlayerPresenter > div:nth-child(2),
@@ -1303,6 +1561,10 @@
     /* =========================================
        10. 視聴ページ：コメントリスト・プレイリスト・おすすめ内の非動画カード除外
        ========================================= */
+    html[data-nm-page="watch"] div[class*="grid-area_[sidebar]"] > div:empty {
+      display: none !important;
+    }
+
     html[data-nm-page="watch"] div[class*="grid-area_[sidebar]"] section {
       width: 100% !important;
       max-width: 100% !important;
@@ -1464,6 +1726,37 @@
   };
   window.addEventListener('popstate', syncPageType);
 
+  /* CommonHeader のプロフィール／お知らせ押下時に scrollUntilHeaderFixedTop が 44px 自動スクロールするのを抑止 */
+  let isCommonHeaderClick = false;
+  const origScrollBy = window.scrollBy.bind(window);
+  window.scrollBy = function () {
+    if (
+      isCommonHeaderClick &&
+      document.documentElement.getAttribute('data-nm-active') === 'true'
+    ) {
+      return;
+    }
+    return origScrollBy.apply(window, arguments);
+  };
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (
+        document.documentElement.getAttribute('data-nm-active') === 'true' &&
+        e.target &&
+        typeof e.target.closest === 'function' &&
+        e.target.closest('#CommonHeader .nico-CommonHeaderRoot > div > div:last-child')
+      ) {
+        isCommonHeaderClick = true;
+        setTimeout(() => {
+          isCommonHeaderClick = false;
+        }, 0);
+      }
+    },
+    true
+  );
+
   function syncCommentListState() {
     if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
     const headerTrigger = document.querySelector('div[class*="grid-area_[sidebar]"] [aria-label*="コメントリスト"]');
@@ -1482,6 +1775,37 @@
       setTimeout(() => window.dispatchEvent(new Event('resize')), 450);
     } else if (!isOpen && wasOpen) {
       section.removeAttribute('data-nm-comment-open');
+    }
+  }
+
+  function setupContentTreeToggle() {
+    if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
+    const treeLink = document.querySelector(
+      'div[class*="grid-area_[bottom]"] > section a[href*="commons.nicovideo.jp"]'
+    );
+    if (!treeLink) return;
+    const section = treeLink.closest('section');
+    if (!section) return;
+
+    const hasBody = section.children.length > 1;
+    if (hasBody && section.getAttribute('data-nm-tree-has-body') !== 'true') {
+      section.setAttribute('data-nm-tree-has-body', 'true');
+    } else if (!hasBody && section.hasAttribute('data-nm-tree-has-body')) {
+      section.removeAttribute('data-nm-tree-has-body');
+    }
+
+    const header = section.firstElementChild;
+    if (header && header.getAttribute('data-nm-tree-bound') !== 'true') {
+      header.setAttribute('data-nm-tree-bound', 'true');
+      header.addEventListener('click', (e) => {
+        if (e.target.closest('a, button')) return;
+        if (section.children.length <= 1) return;
+        if (section.getAttribute('data-nm-tree-open') === 'true') {
+          section.removeAttribute('data-nm-tree-open');
+        } else {
+          section.setAttribute('data-nm-tree-open', 'true');
+        }
+      });
     }
   }
 
@@ -1607,10 +1931,11 @@
   }
 
   function clampPopovers() {
-    const vw = window.innerWidth;
     const contents = document.querySelectorAll(
       '[data-scope="hover-card"][data-part="content"], [data-scope="popover"][data-part="content"]'
     );
+    if (!contents.length) return;
+    const vw = window.innerWidth;
     contents.forEach((content) => {
       if (content.getAttribute('data-nm-like-thanks') === 'true') {
         if (content.dataset.nmDx) {
@@ -1654,9 +1979,21 @@
     });
   }
 
+  function isPlayerTickMutation(mutations) {
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      if (m.type !== 'attributes' || m.attributeName !== 'style') return false;
+      const target = m.target;
+      if (!target || typeof target.closest !== 'function') return false;
+      if (!target.closest('[data-styling-area="floating"], [data-name="stage"]')) return false;
+    }
+    return true;
+  }
+
   let lastUrl = location.href;
   let rafScheduled = false;
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((mutations) => {
+    if (isPlayerTickMutation(mutations)) return;
     if (rafScheduled) return;
     rafScheduled = true;
     requestAnimationFrame(() => {
@@ -1670,6 +2007,7 @@
       }
       syncFullscreenState();
       syncCommentListState();
+      setupContentTreeToggle();
       fixFloatingPanels();
       setupLikeThanksPopovers();
       suppressLikeToasts();
