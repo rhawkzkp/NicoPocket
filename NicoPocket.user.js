@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.2.2
-// @description  PC版ニコニコ動画の視聴・検索・ランキングページをスマホ向けに最適化
+// @version      0.3.0
+// @description  PC版ニコニコ動画（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
 // @updateURL    https://raw.githubusercontent.com/rhawkzkp/NicoPocket/main/NicoPocket.user.js
@@ -22,14 +22,47 @@
       return 'search';
     }
     if (/^\/ranking(\/|$)/.test(pathname)) return 'ranking';
+    if (/^\/recommendations(\/|$)/.test(pathname)) return 'recommendations';
+    if (/^\/shorts(\/|$)/.test(pathname)) return 'shorts';
+    if (/^\/newarrival(\/|$)/.test(pathname)) return 'newarrival';
+    if (pathname === '/' || pathname === '') return 'top';
+    if (/^\/video_top(\/|$)/.test(pathname)) return 'video_top';
+    if (/^\/(my|user|mylist|series)(\/|$)/.test(pathname)) return 'user';
     return 'other';
+  }
+
+  function detectLayoutMode(type) {
+    if (type === 'top' || type === 'video_top' || type === 'user') return 'legacy';
+    if (type !== 'other') return 'spa';
+    return 'none';
+  }
+
+  function ensureViewportMeta() {
+    const docEl = document.documentElement;
+    if (!docEl || docEl.getAttribute('data-nm-layout') !== 'legacy') return;
+    const head = document.head || document.getElementsByTagName('head')[0];
+    if (!head) return;
+    if (document.querySelector('meta[name="viewport"]')) return;
+    const meta = document.createElement('meta');
+    meta.name = 'viewport';
+    meta.content = 'width=device-width, initial-scale=1';
+    meta.setAttribute('data-nm-viewport', 'true');
+    head.appendChild(meta);
   }
 
   function syncPageType() {
     const type = detectPageType(location.pathname);
+    const layout = detectLayoutMode(type);
     const docEl = document.documentElement;
     if (docEl.getAttribute('data-nm-page') !== type) {
       docEl.setAttribute('data-nm-page', type);
+    }
+    if (layout !== 'none') {
+      if (docEl.getAttribute('data-nm-layout') !== layout) {
+        docEl.setAttribute('data-nm-layout', layout);
+      }
+    } else if (docEl.hasAttribute('data-nm-layout')) {
+      docEl.removeAttribute('data-nm-layout');
     }
     const isActive = type !== 'other';
     if (isActive && docEl.getAttribute('data-nm-active') !== 'true') {
@@ -37,11 +70,13 @@
     } else if (!isActive && docEl.hasAttribute('data-nm-active')) {
       docEl.removeAttribute('data-nm-active');
     }
+    ensureViewportMeta();
     return type;
   }
 
-  // document-start 時点で即座にページ種別を付与
+  // document-start 時点で即座にページ種別とビューポートを同期
   syncPageType();
+  document.addEventListener('DOMContentLoaded', ensureViewportMeta);
 
   GM_addStyle(`
     /* =========================================
@@ -61,13 +96,13 @@
       --sizes-common-header-in-view-height: 44px !important;
     }
 
-    /* プロフィール／お知らせメニュー展開時：背景スクロール抑止＋上部バーを y:0 に固定し隙間・消失を防止 */
-    html[data-nm-active="true"]:has(> body.CommonHeader-preventBodyScroll) {
+    /* プロフィール／お知らせメニュー展開時：背景スクロール抑止＋上部バーを y:0 に固定し隙間・消失を防止 (SPA) */
+    html[data-nm-layout="spa"]:has(> body.CommonHeader-preventBodyScroll) {
       overflow: hidden !important;
       overscroll-behavior: none !important;
     }
 
-    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll {
+    html[data-nm-layout="spa"] body.CommonHeader-preventBodyScroll {
       position: static !important;
       top: auto !important;
       left: auto !important;
@@ -75,7 +110,7 @@
       overscroll-behavior: none !important;
     }
 
-    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader {
+    html[data-nm-layout="spa"] body.CommonHeader-preventBodyScroll #CommonHeader {
       position: fixed !important;
       top: 0 !important;
       left: 0 !important;
@@ -84,7 +119,7 @@
       z-index: 2002 !important;
     }
 
-    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader + header {
+    html[data-nm-layout="spa"] body.CommonHeader-preventBodyScroll #CommonHeader + header {
       position: fixed !important;
       top: 0 !important;
       left: 0 !important;
@@ -93,12 +128,12 @@
     }
 
     /* 上部バー fixed 化に伴うメインコンテンツの 44px 押し上がり（背景ズレ）を防止 */
-    html[data-nm-active="true"] body.CommonHeader-preventBodyScroll #CommonHeader + header + main {
+    html[data-nm-layout="spa"] body.CommonHeader-preventBodyScroll #CommonHeader + header + main {
       margin-top: 44px !important;
     }
 
-    html[data-nm-active="true"] #root,
-    html[data-nm-active="true"] #root > div {
+    html[data-nm-layout="spa"] #root,
+    html[data-nm-layout="spa"] #root > div {
       --page-scrollbar-width: 0px !important;
       --sizes-web-drawer-current-width: 0px !important;
       width: 100% !important;
@@ -108,10 +143,10 @@
     }
 
     /* =========================================
-       2. 共通：上部バーの完全1本化（ログイン／未ログイン両対応・通知ベル復帰）
+       2. SPA共通：上部バーの完全1本化（ログイン／未ログイン両対応・通知ベル復帰）
        [≡] [ニコニコ動画] [検索] [通知] [プロフィール(右端揃え)]
        ========================================= */
-    html[data-nm-active="true"] #CommonHeader {
+    html[data-nm-layout="spa"] #CommonHeader {
       position: relative !important;
       top: auto !important;
       left: 0 !important;
@@ -130,7 +165,7 @@
       z-index: 102 !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot {
       position: relative !important;
       width: 100% !important;
       height: 44px !important;
@@ -142,21 +177,21 @@
     }
 
     /* 上部の告知バナー（20周年バナー等）や空スペーサーを非表示にしてアイコン押し下げを防止 */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:empty,
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a > img),
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="header_top_priority"]) {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:empty,
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a > img),
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="header_top_priority"]) {
       display: none !important;
       pointer-events: none !important;
     }
 
     /* クリック展開メニュー等は正常に操作可能にする */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty) {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty) {
       pointer-events: auto !important;
       overflow: visible !important;
     }
 
     /* メイン行本体（cmnhd_ref付きロゴを持つ行のみ）を最上部(top: 0)に固定 */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) {
       position: absolute !important;
       top: 0 !important;
       left: 0 !important;
@@ -178,12 +213,12 @@
     }
 
     /* 左ブロック（テレビちゃん＋ニコニコ文字ロゴ）は非表示 */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child {
       display: none !important;
     }
 
     /* 右ブロック（通知ベル＋プロフィール） */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child {
       position: relative !important;
       top: auto !important;
       right: auto !important;
@@ -207,12 +242,12 @@
     }
 
     /* プレミアム登録リンク(a)は非表示 */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > a {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > a {
       display: none !important;
     }
 
     /* 通知ベルを28px透明アイコンボタンとして配置（ライト/ダーク両対応） */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) {
       position: relative !important;
       top: auto !important;
       right: auto !important;
@@ -236,7 +271,7 @@
       overflow: visible !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg {
       width: 20px !important;
       height: 20px !important;
       display: block !important;
@@ -244,11 +279,11 @@
       fill: var(--colors-action-text-on-base, #252525) !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg path {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > svg path {
       fill: currentColor !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > span {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg)) > span {
       top: 2px !important;
       right: 2px !important;
       width: 7px !important;
@@ -256,8 +291,8 @@
     }
 
     /* プロフィールアイコン外枠を28pxに詰めて右端へ寄せる */
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img),
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img),
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) {
       position: relative !important;
       top: auto !important;
       right: auto !important;
@@ -279,8 +314,8 @@
       justify-content: center !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child,
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child,
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child {
       width: 28px !important;
       height: 28px !important;
       min-width: 28px !important;
@@ -296,8 +331,8 @@
       border-radius: 50% !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child > img,
-    html[data-nm-active="true"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child > svg {
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img) > div:first-child > img,
+    html[data-nm-layout="spa"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) > div:first-child > svg {
       width: 28px !important;
       height: 28px !important;
       min-width: 28px !important;
@@ -306,8 +341,14 @@
       display: block !important;
     }
 
+    /* /newarrival 等で #CommonHeader が未マウント時の空ラッパーを非表示 */
+    html[data-nm-layout="spa"] #root > div > div[class*="z_commonHeader"]:not(#CommonHeader):empty {
+      display: none !important;
+    }
+
     /* 2段目(header)を1本バーの本体にする */
-    html[data-nm-active="true"] #CommonHeader + header {
+    html[data-nm-layout="spa"] #CommonHeader + header,
+    html[data-nm-page="newarrival"] #root > div > header {
       position: relative !important;
       top: auto !important;
       left: 0 !important;
@@ -323,12 +364,18 @@
       box-sizing: border-box !important;
     }
 
+    html[data-nm-page="newarrival"]:not(:has(#CommonHeader)) #root > div > header {
+      padding-right: 8px !important;
+    }
+
     /* ログイン時（通知ベルあり）は右側余白を広げてアイコン重なりを防止 */
-    html[data-nm-active="true"]:has(#CommonHeader .nico-CommonHeaderRoot > div > div:last-child > div > svg) #CommonHeader + header {
+    html[data-nm-layout="spa"]:has(#CommonHeader .nico-CommonHeaderRoot > div > div:last-child > div > svg) #CommonHeader + header,
+    html[data-nm-page="newarrival"]:has(#CommonHeader .nico-CommonHeaderRoot > div > div:last-child > div > svg) #root > div > header {
       padding-right: 72px !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header > button[aria-label="サイドメニューを開く"] {
+    html[data-nm-layout="spa"] #CommonHeader + header > button[aria-label="サイドメニューを開く"],
+    html[data-nm-page="newarrival"] #root > div > header > button[aria-label="サイドメニューを開く"] {
       width: 28px !important;
       min-width: 28px !important;
       height: 28px !important;
@@ -339,20 +386,23 @@
       flex-shrink: 0 !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header > a[title="ニコニコ動画"] {
+    html[data-nm-layout="spa"] #CommonHeader + header > a[title="ニコニコ動画"],
+    html[data-nm-page="newarrival"] #root > div > header > a[title="ニコニコ動画"] {
       margin-left: 0 !important;
       flex-shrink: 0 !important;
       display: flex !important;
       align-items: center !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header > a[title="ニコニコ動画"] svg {
+    html[data-nm-layout="spa"] #CommonHeader + header > a[title="ニコニコ動画"] svg,
+    html[data-nm-page="newarrival"] #root > div > header > a[title="ニコニコ動画"] svg {
       width: 72px !important;
       min-width: 72px !important;
       height: 14px !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header > div:nth-of-type(1) {
+    html[data-nm-layout="spa"] #CommonHeader + header > div:nth-of-type(1),
+    html[data-nm-page="newarrival"] #root > div > header > div:nth-of-type(1) {
       margin-left: 2px !important;
       flex: 1 1 0% !important;
       width: 0 !important;
@@ -360,7 +410,8 @@
       max-width: none !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header form {
+    html[data-nm-layout="spa"] #CommonHeader + header form,
+    html[data-nm-page="newarrival"] #root > div > header form {
       min-width: 0 !important;
       max-width: 100% !important;
       width: 100% !important;
@@ -368,14 +419,17 @@
       overflow: hidden !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header form [data-scope="combobox"],
-    html[data-nm-active="true"] #CommonHeader + header form [data-scope="combobox"] > div {
+    html[data-nm-layout="spa"] #CommonHeader + header form [data-scope="combobox"],
+    html[data-nm-layout="spa"] #CommonHeader + header form [data-scope="combobox"] > div,
+    html[data-nm-page="newarrival"] #root > div > header form [data-scope="combobox"],
+    html[data-nm-page="newarrival"] #root > div > header form [data-scope="combobox"] > div {
       min-width: 0 !important;
       max-width: 100% !important;
       flex: 1 1 0% !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header form input {
+    html[data-nm-layout="spa"] #CommonHeader + header form input,
+    html[data-nm-page="newarrival"] #root > div > header form input {
       width: 100% !important;
       min-width: 0 !important;
       font-size: 12px !important;
@@ -385,12 +439,14 @@
     }
 
     /* 検索ボックスのフォーカス枠・影・ハイライトを無効化 */
-    html[data-nm-active="true"] #CommonHeader + header form,
-    html[data-nm-active="true"] #CommonHeader + header form *,
-    html[data-nm-active="true"] #CommonHeader + header form::before,
-    html[data-nm-active="true"] #CommonHeader + header form::after,
-    html[data-nm-active="true"] #CommonHeader + header form *::before,
-    html[data-nm-active="true"] #CommonHeader + header form *::after {
+    html[data-nm-layout="spa"] #CommonHeader + header form,
+    html[data-nm-layout="spa"] #CommonHeader + header form *,
+    html[data-nm-layout="spa"] #CommonHeader + header form::before,
+    html[data-nm-layout="spa"] #CommonHeader + header form::after,
+    html[data-nm-layout="spa"] #CommonHeader + header form *::before,
+    html[data-nm-layout="spa"] #CommonHeader + header form *::after,
+    html[data-nm-page="newarrival"] #root > div > header form,
+    html[data-nm-page="newarrival"] #root > div > header form * {
       outline: none !important;
       outline-width: 0 !important;
       outline-color: transparent !important;
@@ -400,7 +456,8 @@
     }
 
     /* 検索入力クリア(✕)ボタンのサイズ調整 */
-    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="入力値を削除"] {
+    html[data-nm-layout="spa"] #CommonHeader + header form button[aria-label="入力値を削除"],
+    html[data-nm-page="newarrival"] #root > div > header form button[aria-label="入力値を削除"] {
       width: 20px !important;
       min-width: 20px !important;
       height: 20px !important;
@@ -409,12 +466,14 @@
       background: transparent !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="入力値を削除"] svg {
+    html[data-nm-layout="spa"] #CommonHeader + header form button[aria-label="入力値を削除"] svg,
+    html[data-nm-page="newarrival"] #root > div > header form button[aria-label="入力値を削除"] svg {
       width: 14px !important;
       height: 14px !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="検索"] {
+    html[data-nm-layout="spa"] #CommonHeader + header form button[aria-label="検索"],
+    html[data-nm-page="newarrival"] #root > div > header form button[aria-label="検索"] {
       flex-shrink: 0 !important;
       height: 28px !important;
       padding-left: 8px !important;
@@ -422,18 +481,19 @@
       background-color: var(--colors-action-base) !important;
     }
 
-    html[data-nm-active="true"] #CommonHeader + header form button[aria-label="検索"] svg {
+    html[data-nm-layout="spa"] #CommonHeader + header form button[aria-label="検索"] svg,
+    html[data-nm-page="newarrival"] #root > div > header form button[aria-label="検索"] svg {
       width: 16px !important;
       height: 16px !important;
     }
 
     /* 検索候補ドロップダウンもスマホ画面幅に収める */
-    html[data-nm-active="true"] [data-scope="combobox"][data-part="positioner"] {
+    html[data-nm-layout="spa"] [data-scope="combobox"][data-part="positioner"] {
       max-width: calc(100vw - 16px) !important;
       z-index: 15000 !important;
     }
 
-    html[data-nm-active="true"] [data-scope="combobox"][data-part="content"] {
+    html[data-nm-layout="spa"] [data-scope="combobox"][data-part="content"] {
       max-width: calc(100vw - 16px) !important;
       max-height: 50dvh !important;
       overflow-y: auto !important;
@@ -442,7 +502,8 @@
     }
 
     /* 右端の宣伝バナー領域を非表示 */
-    html[data-nm-active="true"] #CommonHeader + header > div:last-child {
+    html[data-nm-layout="spa"] #CommonHeader + header > div:last-child,
+    html[data-nm-page="newarrival"] #root > div > header > div:last-child {
       display: none !important;
     }
 
@@ -458,15 +519,21 @@
     }
 
     /* =========================================
-       4. 検索・ランキング共通：左サイドバー折りたたみ ＆ ドロワー化
+       4. SPA一覧系共通：左サイドバー折りたたみ ＆ ドロワー化
        ========================================= */
     html[data-nm-page="search"] main > nav[class*="miniWidth"],
-    html[data-nm-page="ranking"] main > nav[class*="miniWidth"] {
+    html[data-nm-page="ranking"] main > nav[class*="miniWidth"],
+    html[data-nm-page="recommendations"] main > nav[class*="miniWidth"],
+    html[data-nm-page="shorts"] main > nav[class*="miniWidth"],
+    html[data-nm-page="newarrival"] main > nav[class*="miniWidth"] {
       display: none !important;
     }
 
     html[data-nm-page="search"] main > nav:not([class*="miniWidth"]),
-    html[data-nm-page="ranking"] main > nav:not([class*="miniWidth"]) {
+    html[data-nm-page="ranking"] main > nav:not([class*="miniWidth"]),
+    html[data-nm-page="recommendations"] main > nav:not([class*="miniWidth"]),
+    html[data-nm-page="shorts"] main > nav:not([class*="miniWidth"]),
+    html[data-nm-page="newarrival"] main > nav:not([class*="miniWidth"]) {
       position: fixed !important;
       top: 44px !important;
       left: 0 !important;
@@ -937,6 +1004,220 @@
     html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] p,
     html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
       font-size: 11px !important;
+    }
+
+    /* =========================================
+       4-4. おすすめページ：2カラムグリッド ＆ おすすめタグ最適化
+       ========================================= */
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"],
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 8px 10px 24px 10px !important;
+      box-sizing: border-box !important;
+      display: block !important;
+    }
+
+    html[data-nm-page="recommendations"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="recommendations"] [class*="min-w_[468px]"],
+    html[data-nm-page="recommendations"] [class*="min-w_[728px]"],
+    html[data-nm-page="recommendations"] .z_docked:empty {
+      display: none !important;
+    }
+
+    html[data-nm-page="recommendations"] [class*="grid-tc_1fr_auto"] {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] h2 {
+      font-size: 15px !important;
+    }
+
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] .d_flex.ai_center {
+      flex-wrap: wrap !important;
+      gap: 4px 8px !important;
+    }
+
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] .d_flex.ai_center > p {
+      margin-left: 0 !important;
+      font-size: 12px !important;
+      line-height: 1.4 !important;
+    }
+
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] a[href^="/tag/"] {
+      height: 28px !important;
+      font-size: 12px !important;
+      padding-left: 10px !important;
+      padding-right: 10px !important;
+    }
+
+    html[data-nm-page="recommendations"] [class*="grid-tc_repeat("] {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+      width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="recommendations"] [class*="min-w_thumbnail.min"],
+    html[data-nm-page="recommendations"] [class*="grid-tc_repeat("] > div,
+    html[data-nm-page="recommendations"] [class*="grid-tc_repeat("] > div > div {
+      min-width: 0 !important;
+      max-width: 100% !important;
+      width: 100% !important;
+    }
+
+    html[data-nm-page="recommendations"] [class*="min-w_thumbnail.min"] a[href^="/watch/"] {
+      font-size: 12.5px !important;
+      line-height: 1.35 !important;
+    }
+
+    html[data-nm-page="recommendations"] [class*="min-w_thumbnail.min"] time,
+    html[data-nm-page="recommendations"] [class*="min-w_thumbnail.min"] p {
+      font-size: 11px !important;
+    }
+
+    /* =========================================
+       4-5. ショートページ：プレイヤー・操作バー収容 ＆ ドックパネルボトムシート化
+       ========================================= */
+    html[data-nm-page="shorts"] div[aria-label="nicovideo-content"] {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      overflow-x: clip !important;
+    }
+
+    html[data-nm-page="shorts"] div[aria-label="nicovideo-content"] > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      height: calc(100dvh - 44px) !important;
+    }
+
+    html[data-nm-page="shorts"] .z_docked:empty {
+      display: none !important;
+    }
+
+    html[data-nm-page="shorts"] div[aria-label="nicovideo-content"] [class*="grid-template-areas_"] {
+      grid-template-columns: minmax(0, 1fr) !important;
+      width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="shorts"] [aria-label="ショート動画一覧のスクロール領域"] > div > div {
+      padding-left: 8px !important;
+      padding-right: 8px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="shorts"] .PlayerPresenter {
+      margin-left: 0 !important;
+      margin-right: 72px !important;
+      max-width: calc(100% - 76px) !important;
+    }
+
+    html[data-nm-page="shorts"] [class*="grid-area_[docked-area]"]:has(> div) {
+      position: fixed !important;
+      left: 0 !important;
+      right: 0 !important;
+      bottom: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 62dvh !important;
+      max-height: 62dvh !important;
+      display: flex !important;
+      flex-direction: column !important;
+      z-index: 1500 !important;
+      background: var(--colors-layer-surfaceHighEm, #fff) !important;
+      overflow: hidden !important;
+      border-radius: 14px 14px 0 0 !important;
+      box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45) !important;
+    }
+
+    html[data-nm-page="shorts"] [class*="grid-area_[docked-area]"]:has(> div) > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 100% !important;
+      min-height: 0 !important;
+      flex: 1 1 0% !important;
+    }
+
+    /* =========================================
+       4-6. 新着動画ページ：1カラム化 ＆ モバイルカード調整
+       ========================================= */
+    html[data-nm-page="newarrival"] div[aria-label="nicovideo-content"],
+    html[data-nm-page="newarrival"] div[aria-label="nicovideo-content"] > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 8px 10px 24px 10px !important;
+      box-sizing: border-box !important;
+      display: block !important;
+    }
+
+    html[data-nm-page="newarrival"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="newarrival"] [class*="min-w_[468px]"],
+    html[data-nm-page="newarrival"] [class*="min-w_[728px]"],
+    html[data-nm-page="newarrival"] .z_docked:empty {
+      display: none !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="grid-tc_minmax(0,_1fr)_auto"] {
+      grid-template-columns: minmax(0, 1fr) !important;
+      gap: 12px !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="grid-tc_minmax(0,_1fr)_auto"] > div {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] {
+      --video-media-object-thumbnail-width: clamp(120px, 38vw, 152px) !important;
+      --video-media-object-thumbnail-height: calc(var(--video-media-object-thumbnail-width) * 9 / 16) !important;
+      grid-template-columns: var(--video-media-object-thumbnail-width) minmax(0, 1fr) !important;
+      gap: 10px !important;
+      align-items: start !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child {
+      max-height: none !important;
+      height: auto !important;
+      min-width: 0 !important;
+      gap: 4px !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p {
+      font-size: 13px !important;
+      line-height: 1.35 !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"] {
+      display: none !important;
+    }
+
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] time,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] p,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
+      font-size: 11px !important;
+    }
+
+    html[data-nm-page="newarrival"] [data-scope="pagination"][data-part="root"] {
+      flex-wrap: wrap !important;
+      justify-content: center !important;
+      gap: 4px !important;
+      max-width: 100% !important;
+    }
+
+    html[data-nm-page="newarrival"] [data-scope="pagination"] a,
+    html[data-nm-page="newarrival"] [data-scope="pagination"] [data-part="ellipsis"] {
+      min-width: 30px !important;
+      height: 30px !important;
+      font-size: 12px !important;
     }
 
     /* =========================================
@@ -1731,6 +2012,1501 @@
     html[data-nm-page="watch"] div[class*="grid-area_[sidebar]"] [data-anchor-area*="related_content"][data-anchor-detail="nicoad"] {
       display: none !important;
     }
+
+    /* =========================================
+       11. Legacy共通基盤（トップ・動画トップ・マイページ／ユーザー等）
+       ========================================= */
+    html[data-nm-layout="legacy"] .BaseUniLayout-main,
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    /* Legacy #CommonHeader（40px単一バー＋横スクロールサービス導線＋コンパクト右側ボタン） */
+    html[data-nm-layout="legacy"] #CommonHeader {
+      position: sticky !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: 40px !important;
+      min-height: 40px !important;
+      max-height: 40px !important;
+      z-index: 1000 !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: 40px !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div:empty,
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a > img),
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="header_top_priority"]) {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div:has(> div > div > a[href*="cmnhd_ref"]) {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: 40px !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: 40px !important;
+      padding: 0 4px !important;
+      box-sizing: border-box !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 4px !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child {
+      flex: 1 1 0% !important;
+      width: auto !important;
+      min-width: 0 !important;
+      height: 40px !important;
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      overflow-x: auto !important;
+      overflow-y: hidden !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child > a {
+      flex: 0 0 auto !important;
+      width: auto !important;
+      height: 40px !important;
+      padding: 0 7px !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      white-space: nowrap !important;
+      font-size: 12px !important;
+      line-height: 1 !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child > a:first-child {
+      padding: 0 6px !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child > a:first-child svg {
+      width: 20px !important;
+      height: 20px !important;
+      display: block !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child > div {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child {
+      flex: 0 0 auto !important;
+      width: auto !important;
+      min-width: 0 !important;
+      height: 40px !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: flex-end !important;
+      gap: 2px !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> a[href*="premium"]),
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> a[href*="register"]) {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg) {
+      width: 34px !important;
+      min-width: 34px !important;
+      height: 40px !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > a[href*="login"] {
+      height: 40px !important;
+      padding: 0 8px !important;
+      font-size: 11px !important;
+      white-space: nowrap !important;
+      display: inline-flex !important;
+      align-items: center !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:last-child {
+      width: auto !important;
+      min-width: 34px !important;
+      height: 40px !important;
+      padding: 0 4px !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:last-child > a {
+      width: auto !important;
+      padding: 0 2px !important;
+      gap: 2px !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:last-child > a > span {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div > div:nth-child(n+2) {
+      max-width: calc(100vw - 12px) !important;
+      max-height: calc(100dvh - 48px) !important;
+      overflow-y: auto !important;
+      box-sizing: border-box !important;
+    }
+
+    /* 共有 .UniHeaderContainer（トップ・ユーザー・マイページ上部） */
+    html[data-nm-layout="legacy"] .UniHeaderContainer {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      padding: 8px 10px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer-content,
+    html[data-nm-layout="legacy"] .UniHeaderContainer-main {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer-ad,
+    html[data-nm-layout="legacy"] .PcUniTop468x60NorthAdContainer {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer-mainUpper {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      display: flex !important;
+      align-items: center !important;
+      gap: 8px !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .LogoContainer {
+      width: 96px !important;
+      min-width: 0 !important;
+      flex: 0 0 96px !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .NiconicoLogo {
+      width: 92px !important;
+      height: 24px !important;
+      background-size: contain !important;
+      background-repeat: no-repeat !important;
+      background-position: left center !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .NiconicoLogo a {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .SearchContainer {
+      flex: 1 1 0% !important;
+      width: auto !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+      padding-left: 0 !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .CrossSearch {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      display: flex !important;
+      align-items: center !important;
+      position: relative !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .CrossSearch-rowSelector {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .CrossSearch-pullDownSelector {
+      flex-shrink: 0 !important;
+      display: block !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .CrossSearch-form {
+      flex: 1 1 0% !important;
+      min-width: 0 !important;
+      width: auto !important;
+      display: flex !important;
+      position: relative !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .CrossSearch-input {
+      width: 100% !important;
+      min-width: 0 !important;
+      font-size: 13px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-layout="legacy"] .nicolib-SuggestSearch {
+      max-width: calc(100vw - 20px) !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer-mainLower {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      margin-top: 6px !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .OneLineLinkContainer {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      gap: 8px !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .OneLineLinkContainer::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-layout="legacy"] .UniHeaderContainer .OneLineLinkContainer-item {
+      flex: 0 0 auto !important;
+      max-width: none !important;
+      white-space: nowrap !important;
+    }
+
+    /* 共有 .BaseUniLayout-footer / .FooterContainer */
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-inner {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: auto !important;
+      padding: 16px 12px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-contents,
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-list {
+      width: 100% !important;
+      height: auto !important;
+      display: flex !important;
+      flex-wrap: wrap !important;
+      gap: 6px 12px !important;
+    }
+
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-contents {
+      flex-direction: column !important;
+      margin-bottom: 12px !important;
+    }
+
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-licenses {
+      position: static !important;
+      width: 100% !important;
+      height: auto !important;
+      margin-top: 12px !important;
+      display: flex !important;
+      flex-wrap: wrap !important;
+      gap: 10px 16px !important;
+    }
+
+    html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-dwango {
+      width: 100% !important;
+      margin-top: 10px !important;
+    }
+
+    /* =========================================
+       12. 総合トップ (/) モバイル最適化
+       ========================================= */
+    html[data-nm-page="top"] .TopPage,
+    html[data-nm-page="top"] .TopPage-wideSection,
+    html[data-nm-page="top"] .TopPage-footer {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="top"] .TopPage-section {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      margin-left: 0 !important;
+      margin-right: 0 !important;
+      padding-left: 10px !important;
+      padding-right: 10px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="top"] .TopPage-section:has(> .UniHeaderContainer) {
+      padding-left: 0 !important;
+      padding-right: 0 !important;
+    }
+
+    html[data-nm-page="top"] .PcUniTop228x1024SideWallLeftAdContainer,
+    html[data-nm-page="top"] .PcUniTop228x1024SideWallRightAdContainer,
+    html[data-nm-page="top"] .TopPage-billboardAdSection,
+    html[data-nm-page="top"] .TopPage-middleBillboardAdSection,
+    html[data-nm-page="top"] .AuroraVisionContainer-ad,
+    html[data-nm-page="top"] .PcUniTop350x240MiddleEastAdContainer,
+    html[data-nm-page="top"] .TopPage-section:has(> .NicoAdContainer) {
+      display: none !important;
+    }
+
+    html[data-nm-page="top"] .TopPage-stageArea {
+      height: auto !important;
+      padding-bottom: 12px !important;
+      overflow: hidden !important;
+    }
+
+    html[data-nm-page="top"] .StageBackground,
+    html[data-nm-page="top"] .StageBackground-custom {
+      width: 100% !important;
+      height: 100% !important;
+      background-size: cover !important;
+    }
+
+    html[data-nm-page="top"] .AuroraVisionContainer,
+    html[data-nm-page="top"] .AuroraVisionContainer-body {
+      flex-direction: column !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .AuroraVisionContainer-extPlayerWrapper {
+      width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+    }
+
+    html[data-nm-page="top"] .AuroraVisionContainer .ExtPlayerView,
+    html[data-nm-page="top"] .AuroraVisionContainer .ExtPlayerView-player,
+    html[data-nm-page="top"] .AuroraVisionContainer .LiveExtPlayer,
+    html[data-nm-page="top"] .AuroraVisionContainer-extPlayerCover {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    html[data-nm-page="top"] .AuroraVisionCard {
+      width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      padding: 10px 12px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="top"] .AuroraVisionCard-meta,
+    html[data-nm-page="top"] .AuroraVisionCard-uploader {
+      width: 100% !important;
+    }
+
+    html[data-nm-page="top"] .ContentsPickupContainer,
+    html[data-nm-page="top"] .ContentsPickupContainer-waku {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="top"] .ContentsPickupContainer-wakuTitle {
+      width: 100% !important;
+      height: auto !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+    }
+
+    html[data-nm-page="top"] .ContentsPickupContainer-wakuTitleText {
+      font-size: 16px !important;
+      line-height: 1.3 !important;
+      min-width: 0 !important;
+      flex: 1 1 auto !important;
+    }
+
+    html[data-nm-page="top"] .ContentsPickupContainer-wakuItems {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      gap: 10px !important;
+      padding-bottom: 4px !important;
+      width: 100% !important;
+      height: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-page="top"] .ContentsPickupContainer-wakuItems::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="top"] .StageRecommendVideoCard-wrapper,
+    html[data-nm-page="top"] .StageRecommendLiveCard,
+    html[data-nm-page="top"] .StageRequestedContentCard {
+      flex: 0 0 168px !important;
+      width: 168px !important;
+      min-width: 168px !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .StageRecommendVideoCard,
+    html[data-nm-page="top"] .StageRecommendVideoCard-content,
+    html[data-nm-page="top"] .StageRecommendLiveCard-content {
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .StageRecommendVideoCard-thumbnailContainer,
+    html[data-nm-page="top"] .StageRecommendLiveCard-thumbnailContainer,
+    html[data-nm-page="top"] .StageRequestedContentCard-thumbnailContainer {
+      width: 100% !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+    }
+
+    html[data-nm-page="top"] .StageRecommendVideoCard .NC-Thumbnail,
+    html[data-nm-page="top"] .StageRecommendLiveCard .NC-Thumbnail,
+    html[data-nm-page="top"] .StageRequestedContentCard .NC-Thumbnail {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    html[data-nm-page="top"] .StageRecommendVideoCard-owner,
+    html[data-nm-page="top"] .StageRecommendLiveCard-owner {
+      width: 100% !important;
+    }
+
+    html[data-nm-page="top"] .SpecialPickupBannerContainer {
+      width: 100% !important;
+      height: auto !important;
+      padding: 8px 10px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="top"] .SpecialPickupBannerContainer-banner {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      aspect-ratio: 880 / 250 !important;
+      background-size: contain !important;
+      background-repeat: no-repeat !important;
+      background-position: center !important;
+    }
+
+    html[data-nm-page="top"] .ThemeContainer,
+    html[data-nm-page="top"] .ThemeContainer-content,
+    html[data-nm-page="top"] .ContentsInformationAreaContainer,
+    html[data-nm-page="top"] .DAnimeContainer,
+    html[data-nm-page="top"] .ChannelContainer,
+    html[data-nm-page="top"] .EnhancedContainer,
+    html[data-nm-page="top"] .ContentsDigestFrame {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame-header {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 4px !important;
+      padding-right: 0 !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame .FrameTitleLink-titleText {
+      font-size: 15px !important;
+      line-height: 1.35 !important;
+      white-space: normal !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame-description {
+      font-size: 12px !important;
+      line-height: 1.4 !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame-header .SeeMoreLink {
+      position: static !important;
+      align-self: flex-start !important;
+      margin-top: 2px !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame-cards {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      gap: 10px !important;
+      padding-bottom: 4px !important;
+      width: 100% !important;
+      height: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame-cards::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="top"] .ContentsDigestFrame-card {
+      flex: 0 0 156px !important;
+      width: 156px !important;
+      min-width: 156px !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsAreaContainer,
+    html[data-nm-page="top"] .NicoNewsContainer,
+    html[data-nm-page="top"] .NicoNewsContainer-main,
+    html[data-nm-page="top"] .NicoNewsContainer-skeleton {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: auto !important;
+      flex-direction: column !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer-header {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer-header .SeeMoreLink {
+      position: static !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer ul.Tabs {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      scrollbar-width: none !important;
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer ul.Tabs::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer li.Tabs-tab {
+      flex: 0 0 auto !important;
+      width: auto !important;
+      padding: 0 12px !important;
+      height: 34px !important;
+      line-height: 34px !important;
+      font-size: 12px !important;
+      white-space: nowrap !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer-articles {
+      flex-direction: column !important;
+      width: 100% !important;
+      height: auto !important;
+      gap: 10px !important;
+    }
+
+    html[data-nm-page="top"] .NicoNewsContainer-textNews,
+    html[data-nm-page="top"] .NicoNewsContainer-photoNews {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .FooterAreaContainer {
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .FooterAreaContainer-upper,
+    html[data-nm-page="top"] .FooterAreaContainer-middle,
+    html[data-nm-page="top"] .FooterAreaContainer-lower {
+      flex-direction: column !important;
+      width: 100% !important;
+      height: auto !important;
+      gap: 16px !important;
+      padding: 16px 0 !important;
+    }
+
+    html[data-nm-page="top"] .FooterAreaContainer-left,
+    html[data-nm-page="top"] .FooterAreaContainer-right,
+    html[data-nm-page="top"] .FooterAreaContainer-contents {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .TextListFrame-header {
+      display: flex !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .TextListFrame-header .SeeMoreLink {
+      position: static !important;
+    }
+
+    html[data-nm-page="top"] .EnjoyContainer {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 8px !important;
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="top"] .EnjoyContainer-banner {
+      width: 100% !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+      background-size: cover !important;
+    }
+
+    /* =========================================
+       13. 動画トップ・ジャンル別トップ (/video_top*) モバイル最適化
+       ========================================= */
+    html[data-nm-page="video_top"] .BaseLayout-container {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    /* 80px縦長ドロワーを上部横スクロールのクイックナビに変換 */
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app > div,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app > div > div,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app > div > div > div {
+      position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-wrapper,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-mask,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-offset,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content-wrapper {
+      position: static !important;
+      width: auto !important;
+      height: auto !important;
+      inset: auto !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-placeholder,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-track,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-height-auto-observer-wrapper,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div:has(> button),
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div:has(> hr),
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div:has(> div > button) {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content {
+      display: flex !important;
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      align-items: center !important;
+      gap: 6px !important;
+      padding: 6px 8px !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div {
+      flex: 0 0 auto !important;
+      width: auto !important;
+      display: flex !important;
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      gap: 6px !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content a {
+      display: inline-flex !important;
+      flex-direction: row !important;
+      align-items: center !important;
+      gap: 4px !important;
+      width: auto !important;
+      height: 30px !important;
+      padding: 0 10px !important;
+      border-radius: 999px !important;
+      white-space: nowrap !important;
+      font-size: 12px !important;
+      background: rgba(0, 0, 0, 0.04) !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content a > div {
+      display: inline-flex !important;
+      flex-direction: row !important;
+      align-items: center !important;
+      gap: 4px !important;
+      width: auto !important;
+      height: auto !important;
+      padding: 0 !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content a br {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] .BaseLayout-contents,
+    html[data-nm-page="video_top"] .BaseLayout-header,
+    html[data-nm-page="video_top"] .BaseLayout-main,
+    html[data-nm-page="video_top"] .BaseLayout-footer {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="video_top"] .HeaderContainer-ads,
+    html[data-nm-page="video_top"] .Ads468x60WebPcTop,
+    html[data-nm-page="video_top"] .VideoIntroductionAreaContainer-columnRight,
+    html[data-nm-page="video_top"] .VideoIntroductionsChoiceContainer-columnRight,
+    html[data-nm-page="video_top"] .Ads300x250WebPcPrime,
+    html[data-nm-page="video_top"] .RightSideAdContainer,
+    html[data-nm-page="video_top"] .NewArrivalVideosContainer-columnRight,
+    html[data-nm-page="video_top"] .Ads300x250WebPcSideFollow,
+    html[data-nm-page="video_top"] .VideoFillCard,
+    html[data-nm-page="video_top"] .BaseLayout-block:has(.VideoIntroductionsChoiceContainer),
+    html[data-nm-page="video_top"] .BaseLayout-block:has(> .NicoadVideosContainer) {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] .HeaderContainer {
+      width: 100% !important;
+      height: auto !important;
+      padding: 8px 10px !important;
+      flex-direction: column !important;
+      align-items: stretch !important;
+      gap: 6px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="video_top"] .HeaderContainer-logo,
+    html[data-nm-page="video_top"] .HeaderContainer .LogoContainer {
+      width: 100% !important;
+      height: auto !important;
+      justify-content: flex-start !important;
+      align-items: center !important;
+      gap: 6px !important;
+    }
+
+    html[data-nm-page="video_top"] .HeaderContainer .Hidariue,
+    html[data-nm-page="video_top"] .HeaderContainer .Hidariue-image {
+      width: 34px !important;
+      height: 34px !important;
+      flex-shrink: 0 !important;
+    }
+
+    html[data-nm-page="video_top"] .HeaderContainer-searchBox,
+    html[data-nm-page="video_top"] .SearchBoxContainer,
+    html[data-nm-page="video_top"] .SearchBox {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+    }
+
+    html[data-nm-page="video_top"] .SearchBox-form {
+      width: 100% !important;
+      max-width: 100% !important;
+      display: flex !important;
+    }
+
+    html[data-nm-page="video_top"] .SearchBox-query {
+      flex: 1 1 0% !important;
+      min-width: 0 !important;
+      width: auto !important;
+      font-size: 13px !important;
+    }
+
+    html[data-nm-page="video_top"] ul.VideoTopGenreListContainer {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      gap: 6px !important;
+      width: 100% !important;
+      height: auto !important;
+      padding: 6px 10px !important;
+      box-sizing: border-box !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-page="video_top"] ul.VideoTopGenreListContainer::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] li.VideoTopGenreListContainer-item {
+      flex: 0 0 auto !important;
+      margin: 0 !important;
+    }
+
+    html[data-nm-page="video_top"] .BaseLayout-block {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 0 10px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="video_top"] .Separator {
+      width: 100% !important;
+    }
+
+    html[data-nm-page="video_top"] .VideoIntroductionAreaContainer,
+    html[data-nm-page="video_top"] .VideoIntroductionAreaContainer-row,
+    html[data-nm-page="video_top"] .VideoIntroductionAreaContainer-columnLeft,
+    html[data-nm-page="video_top"] .VideoIntroductionPlayerContainer,
+    html[data-nm-page="video_top"] .VideoIntroductionPlayerContainer-main {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      flex-direction: column !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoIntroductionPlayerContainer-video {
+      width: 100% !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+    }
+
+    html[data-nm-page="video_top"] .VideoIntroductionPlayerContainer-bottom,
+    html[data-nm-page="video_top"] .VideoIntroductionPlayerContainer-description {
+      width: 100% !important;
+      height: auto !important;
+      flex-wrap: wrap !important;
+      gap: 6px !important;
+    }
+
+    html[data-nm-page="video_top"] .ColumnTitle,
+    html[data-nm-page="video_top"] .ColumnTitle-link {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      flex-wrap: wrap !important;
+      height: auto !important;
+      gap: 4px 6px !important;
+    }
+
+    html[data-nm-page="video_top"] .ColumnTitle-text {
+      font-size: 15px !important;
+      width: auto !important;
+    }
+
+    html[data-nm-page="video_top"] .RecommendAreaContainer,
+    html[data-nm-page="video_top"] .RecommendAreaContainer-row,
+    html[data-nm-page="video_top"] .RecommendAreaContainer-columnLeft,
+    html[data-nm-page="video_top"] .RecommendAreaContainer-videos,
+    html[data-nm-page="video_top"] .RecommendVideoContainer,
+    html[data-nm-page="video_top"] .ViewHistoriesContainer,
+    html[data-nm-page="video_top"] .TagPushVideosContainer,
+    html[data-nm-page="video_top"] .TagPushVideosContainer-content,
+    html[data-nm-page="video_top"] .TagPushVideosContainer-heading,
+    html[data-nm-page="video_top"] .TagPushVideosContainer-description,
+    html[data-nm-page="video_top"] .HotTagsContainer,
+    html[data-nm-page="video_top"] .OnTvAnimeVideosContainer,
+    html[data-nm-page="video_top"] .NewArrivalVideosContainer,
+    html[data-nm-page="video_top"] .NewArrivalVideosContainer-columns,
+    html[data-nm-page="video_top"] .NewArrivalVideosContainer-columnLeft,
+    html[data-nm-page="video_top"] .FollowingVideosContainer,
+    html[data-nm-page="video_top"] .GenreTopPageHeader,
+    html[data-nm-page="video_top"] .RepresentedTagsContainer,
+    html[data-nm-page="video_top"] .VideoIntroductionsChoiceContainer,
+    html[data-nm-page="video_top"] .RecommendVideosContainer,
+    html[data-nm-page="video_top"] .NewCommentVideosContainer,
+    html[data-nm-page="video_top"] .TrendyTagAreaContainer,
+    html[data-nm-page="video_top"] .TrendyTagsWithVideosContainer {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="video_top"] .RecommendVideoContainer-videos,
+    html[data-nm-page="video_top"] .TagPushVideosContainer-list,
+    html[data-nm-page="video_top"] .NewArrivalVideosContainer-list,
+    html[data-nm-page="video_top"] .OnTvAnimeVideosContainer [class*="-list"],
+    html[data-nm-page="video_top"] .RecommendVideosContainer [class*="-list"],
+    html[data-nm-page="video_top"] .NewCommentVideosContainer [class*="-list"],
+    html[data-nm-page="video_top"] .FollowingVideosContainer [class*="-list"] {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 10px !important;
+      width: 100% !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="video_top"] .ViewHistoriesContainer-list,
+    html[data-nm-page="video_top"] .HotTagsContainer-list {
+      display: flex !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      gap: 10px !important;
+      width: 100% !important;
+      height: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-page="video_top"] .ViewHistoriesContainer-list::-webkit-scrollbar,
+    html[data-nm-page="video_top"] .HotTagsContainer-list::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] .ViewHistoriesContainer-list .NC-VideoCardWrapper {
+      flex: 0 0 156px !important;
+      width: 156px !important;
+    }
+
+    html[data-nm-page="video_top"] .HotTagsContainer-list .TagWithVideoItem {
+      flex: 0 0 216px !important;
+      width: 216px !important;
+      min-width: 216px !important;
+      margin-right: 0 !important;
+    }
+
+    html[data-nm-page="video_top"] .HotTagsContainer-list .TagWithVideoItem .TagItem,
+    html[data-nm-page="video_top"] .HotTagsContainer-list .TagWithVideoItem-nicopediaText {
+      width: 100% !important;
+    }
+
+    html[data-nm-page="video_top"] .NC-VideoCardWrapper,
+    html[data-nm-page="video_top"] .NC-Card,
+    html[data-nm-page="video_top"] .NC-VideoCard,
+    html[data-nm-page="video_top"] .NC-SensitiveCard,
+    html[data-nm-page="video_top"] .NC-Card-main {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: auto !important;
+      margin: 0 !important;
+    }
+
+    html[data-nm-page="video_top"] .NC-Card-media,
+    html[data-nm-page="video_top"] .NC-VideoThumbnail,
+    html[data-nm-page="video_top"] .NC-SensitiveThumbnail,
+    html[data-nm-page="video_top"] .NC-Thumbnail {
+      display: block !important;
+      width: 100% !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+    }
+
+    html[data-nm-page="video_top"] .NewsNotificationContainer {
+      flex-direction: column !important;
+      width: 100% !important;
+      height: auto !important;
+      gap: 16px !important;
+    }
+
+    html[data-nm-page="video_top"] .NewsNotificationContainer-column,
+    html[data-nm-page="video_top"] .NewsNotificationList,
+    html[data-nm-page="video_top"] .NewsNotificationList-item,
+    html[data-nm-page="video_top"] .NewsNotificationList-link,
+    html[data-nm-page="video_top"] .NewsNotificationContainer-banner,
+    html[data-nm-page="video_top"] .NewsNotificationContainer-bannerLink {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="video_top"] .BaseLayout-footer,
+    html[data-nm-page="video_top"] .FooterContainer,
+    html[data-nm-page="video_top"] .FooterContainer-additionals {
+      width: 100% !important;
+      height: auto !important;
+      padding: 12px 10px !important;
+      box-sizing: border-box !important;
+    }
+
+    /* =========================================
+       14. マイページ・ユーザー・マイリスト・シリーズ (/my* /user/* /mylist/* /series/*)
+       ========================================= */
+    html[data-nm-page="user"] .UserPage,
+    html[data-nm-page="user"] #UserPage-app,
+    html[data-nm-page="user"] section.UserPage,
+    html[data-nm-page="user"] section.UserPage-container {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] .RightSideContainer {
+      display: none !important;
+    }
+
+    html[data-nm-page="user"] .PageTopButtonContainer {
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+
+    html[data-nm-page="user"] .PageTopButton {
+      right: 12px !important;
+      bottom: 16px !important;
+    }
+
+    /* プロフィールヘッダー */
+    html[data-nm-page="user"] header.UserPage-header,
+    html[data-nm-page="user"] .UserDetailsContainer,
+    html[data-nm-page="user"] .UserDetailsHeader {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      min-height: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsHeader {
+      padding: 12px 10px !important;
+      gap: 10px !important;
+      flex-wrap: wrap !important;
+      align-items: flex-start !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsHeader-left {
+      width: auto !important;
+      height: auto !important;
+      flex-shrink: 0 !important;
+      align-items: center !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsHeader-icon,
+    html[data-nm-page="user"] .UserDetailsHeader .UserIcon {
+      width: 64px !important;
+      height: 64px !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsHeader .UserIcon-image {
+      width: 100% !important;
+      height: 100% !important;
+      background-size: cover !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsHeader-body {
+      flex: 1 1 200px !important;
+      width: auto !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+      height: auto !important;
+      margin: 0 !important;
+      gap: 6px !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsHeader-bodyHeader,
+    html[data-nm-page="user"] .UserDetailsHeader-meta,
+    html[data-nm-page="user"] .UserDetailsHeader-account,
+    html[data-nm-page="user"] .UserDetailsStatus,
+    html[data-nm-page="user"] .UserDetailsHeader-buttons,
+    html[data-nm-page="user"] .UserDetailsHeader-actions {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      flex-wrap: wrap !important;
+      gap: 6px !important;
+    }
+
+    html[data-nm-page="user"] .LiveRequestButton {
+      min-width: 0 !important;
+      max-width: 100% !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsRepresentedAchievement,
+    html[data-nm-page="user"] .UserDescription {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="user"] .UserDescription-expandBox {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="user"] .UserDetailsMenu-coverTeaching,
+    html[data-nm-page="user"] .UserDetailsHeader .NC-Balloon,
+    html[data-nm-page="user"] .UserDetailsHeader .NC-Balloon-arrowWrap,
+    html[data-nm-page="user"] .NC-Teaching {
+      display: none !important;
+    }
+
+    /* メインタブバー（横スクロール） */
+    html[data-nm-page="user"] .MainMenuContainer,
+    html[data-nm-page="user"] .MainMenuContainer-menu,
+    html[data-nm-page="user"] .MainMenuContainer-menuList {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 0 !important;
+      overflow-x: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-page="user"] .MainMenuContainer-menuList::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="user"] .MainMenuContainer-stickyIntersection {
+      width: 100% !important;
+    }
+
+    html[data-nm-page="user"] .MainMenuContainer-right {
+      display: none !important;
+    }
+
+    html[data-nm-page="user"] .MainMenuContainer .NC-Tabs {
+      width: max-content !important;
+      min-width: 100% !important;
+      flex-wrap: nowrap !important;
+    }
+
+    html[data-nm-page="user"] .MainMenuItem.NC-Tab {
+      min-width: auto !important;
+      padding: 0 12px !important;
+      height: 42px !important;
+      font-size: 13px !important;
+      white-space: nowrap !important;
+      flex-shrink: 0 !important;
+    }
+
+    /* メインコンテンツ 1カラム化 ＆ 左サイドサブメニュー水平ピル化 */
+    html[data-nm-page="user"] main.UserPage-main {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      padding: 8px 10px 24px 10px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] main.UserPage-main > * {
+      display: flex !important;
+      flex-direction: column !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      gap: 10px !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer {
+      position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      max-height: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer .simplebar-wrapper,
+    html[data-nm-page="user"] .SideContainer .simplebar-mask,
+    html[data-nm-page="user"] .SideContainer .simplebar-offset,
+    html[data-nm-page="user"] .SideContainer .simplebar-content-wrapper,
+    html[data-nm-page="user"] .SideContainer .simplebar-content {
+      position: static !important;
+      width: auto !important;
+      height: auto !important;
+      inset: auto !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer .simplebar-placeholder,
+    html[data-nm-page="user"] .SideContainer .simplebar-track,
+    html[data-nm-page="user"] .SideContainer .simplebar-height-auto-observer-wrapper {
+      display: none !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer .SubMenuLinkList,
+    html[data-nm-page="user"] .SideContainer .InfiniteList {
+      display: flex !important;
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      overflow-x: auto !important;
+      gap: 6px !important;
+      padding: 2px 0 6px 0 !important;
+      margin: 0 !important;
+      -webkit-overflow-scrolling: touch !important;
+      scrollbar-width: none !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer .SubMenuLinkList::-webkit-scrollbar,
+    html[data-nm-page="user"] .SideContainer .InfiniteList::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer .SubMenuLink {
+      flex: 0 0 auto !important;
+      width: auto !important;
+      max-width: 200px !important;
+      margin: 0 !important;
+    }
+
+    html[data-nm-page="user"] .SideContainer .SubMenuLink-link {
+      padding: 6px 10px !important;
+      height: auto !important;
+      font-size: 12px !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
+      border-radius: 999px !important;
+    }
+
+    html[data-nm-page="user"] main.UserPage-main > * > :not(.SideContainer) {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      margin: 0 !important;
+      flex: none !important;
+    }
+
+    /* 各ビュー共通ヘッダ・操作バー・バナー・空表示 */
+    html[data-nm-page="user"] .VideoContainer-header,
+    html[data-nm-page="user"] .VideoContainer-headerMenu,
+    html[data-nm-page="user"] .MylistHeader,
+    html[data-nm-page="user"] .MylistHeader-section,
+    html[data-nm-page="user"] .MylistHeader-action,
+    html[data-nm-page="user"] .MylistMenu,
+    html[data-nm-page="user"] .SeriesDetailContainer-header,
+    html[data-nm-page="user"] .SeriesDetailHeader,
+    html[data-nm-page="user"] .SeriesDetailContainer-headerMenu,
+    html[data-nm-page="user"] .VideoWatchHistoryContainer-tabs,
+    html[data-nm-page="user"] .VideoWatchHistoryControlArea,
+    html[data-nm-page="user"] .PremiumBanner,
+    html[data-nm-page="user"] .BlankState,
+    html[data-nm-page="user"] .BlankState-title,
+    html[data-nm-page="user"] .BlankState-body,
+    html[data-nm-page="user"] .RecommendUserContainer {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      flex-wrap: wrap !important;
+      gap: 6px 8px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader {
+      flex-direction: column !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-section {
+      width: 100% !important;
+      max-width: 100% !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-media {
+      flex-direction: column !important;
+      align-items: stretch !important;
+      gap: 10px !important;
+      padding: 12px !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-figure {
+      width: 100% !important;
+      height: auto !important;
+      margin: 0 !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-thumbnail {
+      width: 100% !important;
+      max-width: 240px !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-body {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      margin: 0 !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-bodyTitle {
+      width: 100% !important;
+      font-size: 15px !important;
+      line-height: 1.4 !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-shareButton {
+      position: absolute !important;
+      top: 12px !important;
+      right: 12px !important;
+    }
+
+    html[data-nm-page="user"] .SeriesDetailHeader-background,
+    html[data-nm-page="user"] .SeriesDetailHeader-backgroundInner,
+    html[data-nm-page="user"] .SeriesDetailHeader-backgroundOverlay {
+      width: 100% !important;
+      height: 100% !important;
+      inset: 0 !important;
+    }
+
+    /* 動画・マイリストカード */
+    html[data-nm-page="user"] .NC-MediaObject,
+    html[data-nm-page="user"] .NC-VideoMediaObject,
+    html[data-nm-page="user"] .NC-MylistMediaObject,
+    html[data-nm-page="user"] .MylistItem,
+    html[data-nm-page="user"] .VideoContainer-item {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      height: auto !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] .NC-MediaObject-main,
+    html[data-nm-page="user"] .NC-MediaObject-contents {
+      display: flex !important;
+      align-items: flex-start !important;
+      gap: 10px !important;
+      width: 100% !important;
+      min-width: 0 !important;
+    }
+
+    html[data-nm-page="user"] .NC-MediaObject-media {
+      width: clamp(120px, 38vw, 148px) !important;
+      min-width: clamp(120px, 38vw, 148px) !important;
+      max-width: clamp(120px, 38vw, 148px) !important;
+      height: auto !important;
+      flex-shrink: 0 !important;
+    }
+
+    html[data-nm-page="user"] .NC-MediaObject-media .NC-Thumbnail {
+      width: 100% !important;
+      height: auto !important;
+      aspect-ratio: 16 / 9 !important;
+    }
+
+    html[data-nm-page="user"] .NC-MediaObject-body {
+      flex: 1 1 0% !important;
+      min-width: 0 !important;
+      width: auto !important;
+      height: auto !important;
+    }
+
+    html[data-nm-page="user"] .NC-MediaObjectTitle,
+    html[data-nm-page="user"] .NC-VideoMediaObject-title {
+      font-size: 13px !important;
+      line-height: 1.35 !important;
+      overflow-wrap: anywhere !important;
+    }
+
+    html[data-nm-page="user"] .NC-VideoMediaObject-meta,
+    html[data-nm-page="user"] .NC-MediaObject-bodySecondary {
+      font-size: 11px !important;
+      flex-wrap: wrap !important;
+      gap: 4px 8px !important;
+    }
+
+    /* タイムラインカード */
+    html[data-nm-page="user"] .Timeline,
+    html[data-nm-page="user"] .Timeline-divider,
+    html[data-nm-page="user"] .Timeline-activitiesByTime,
+    html[data-nm-page="user"] .TimelineItem,
+    html[data-nm-page="user"] .TimelineItem-item,
+    html[data-nm-page="user"] .TimelineItem-body,
+    html[data-nm-page="user"] .TimelineItem-content,
+    html[data-nm-page="user"] .TimelineItem-contentBody {
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-page="user"] .TimelineItem-contentBody {
+      display: flex !important;
+      align-items: flex-start !important;
+      gap: 10px !important;
+    }
+
+    html[data-nm-page="user"] .TimelineItem-contentThumbnail {
+      width: clamp(112px, 34vw, 140px) !important;
+      min-width: clamp(112px, 34vw, 140px) !important;
+      flex-shrink: 0 !important;
+    }
+
+    /* ページネーション・フッター・モーダル */
+    html[data-nm-page="user"] .Pagination,
+    html[data-nm-page="user"] .NC-Pagination,
+    html[data-nm-page="user"] .UserPageFooterContainer,
+    html[data-nm-page="user"] .UserPageFooterContainer-links {
+      width: 100% !important;
+      flex-wrap: wrap !important;
+      justify-content: center !important;
+      gap: 4px !important;
+      box-sizing: border-box !important;
+    }
+
+    html[data-nm-layout="legacy"] .NC-Modal-body,
+    html[data-nm-layout="legacy"] .NC-Dialog,
+    html[data-nm-layout="legacy"] .NC-ThreePointMenu-menu,
+    html[data-nm-layout="legacy"] .Selectbox-menu {
+      max-width: calc(100vw - 16px) !important;
+      box-sizing: border-box !important;
+    }
   `);
 
   /* =========================================
@@ -1793,7 +3569,7 @@
   patchPageMethod(pageWin, 'scrollBy', (orig) => function () {
     if (
       Date.now() < commonHeaderScrollGuardUntil &&
-      document.documentElement.getAttribute('data-nm-active') === 'true'
+      document.documentElement.getAttribute('data-nm-layout') === 'spa'
     ) {
       return;
     }
@@ -1847,7 +3623,7 @@
     'click',
     (e) => {
       if (isProgrammaticCommonHeaderClose) return;
-      if (document.documentElement.getAttribute('data-nm-active') !== 'true') return;
+      if (document.documentElement.getAttribute('data-nm-layout') !== 'spa') return;
       const el = getEventElement(e.target);
       if (!el) return;
 
