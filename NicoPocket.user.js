@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.3.0
+// @version      0.3.1
 // @description  PC版ニコニコ動画（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
@@ -15,6 +15,163 @@
 
 (function () {
   'use strict';
+
+  /* =========================================
+     0. 画面幅ガード・主要セレクタ定数・共通判定ヘルパー
+     ========================================= */
+  // スマホ縦向き（幅767px以下）に加え、スマホ横向き（932×430 等を含む幅960px以下×高さ500px以下のタッチ端末）でのみ有効化する。
+  // Media Queries Level 3 互換のためカンマ区切り要素に余分な外側括弧を付けない。
+  // 画面回転・リサイズで境界を跨いだ際は再読み込みなしで即座に有効/無効を切り替える。
+  const MOBILE_VIEWPORT_QUERY =
+    '(max-width: 767px), (max-width: 960px) and (max-height: 500px) and (hover: none) and (pointer: coarse)';
+  const mobileMql = typeof window.matchMedia === 'function' ? window.matchMedia(MOBILE_VIEWPORT_QUERY) : null;
+
+  // 主要DOMセレクタ定数（ニコニコ側のDOM変更時はまずここを確認・修正する）
+  // 配列は先頭がプライマリ、2番目以降がプライマリ未検出時のフォールバック。
+  const SEL = {
+    // CommonHeader / 共通ヘッダー
+    COMMON_HEADER: '#CommonHeader',
+    COMMON_HEADER_ROOT: '#CommonHeader .nico-CommonHeaderRoot',
+    SPA_SUB_HEADER: '#CommonHeader + header',
+    SPA_FALLBACK_HEADER: '#root > div > header',
+    CH_RIGHT_ROW:
+      '#CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child',
+    CH_BELL: [
+      '#CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg))',
+      '#CommonHeader [aria-label*="お知らせ"], #CommonHeader [aria-label*="通知"]'
+    ],
+    CH_PROFILE: [
+      '#CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > img), #CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child > div:has(> div > svg)',
+      '#CommonHeader [aria-label*="アカウント"], #CommonHeader [aria-label*="プロフィール"]'
+    ],
+    CH_OPEN_PANEL:
+      '#CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty)',
+    CH_OSHIRASE_LINK: 'a[href*="oshirase"], a[href*="inform.nicovideo.jp"]',
+    PREVENT_BODY_SCROLL_CLASS: 'CommonHeader-preventBodyScroll',
+
+    // 視聴プレイヤー・タップゾーン
+    FULLSCREEN_TARGET: ['[data-styling-name="fullscreen-target"]', '.PlayerPresenter'],
+    PLAYER_TAP_AREA: [
+      '[data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child',
+      '.PlayerPresenter > div:first-child'
+    ],
+    FLOATING_BAR: [
+      '[data-styling-area="floating"]',
+      '[data-styling-name="fullscreen-target"] div:has(> div button[aria-label*="全画面"]):not(:has(video))'
+    ],
+    PLAYER_VIDEO: ['[data-styling-name="fullscreen-target"] video', '.PlayerPresenter video', 'main video'],
+    SEEK_FORWARD_BTNS: [
+      '[data-styling-area="floating"] button[aria-label="10 秒送る"]',
+      '[data-styling-area="floating"] button[aria-label*="秒送る"]'
+    ],
+    SEEK_BACKWARD_BTNS: [
+      '[data-styling-area="floating"] button[aria-label="10 秒戻る"]',
+      '[data-styling-area="floating"] button[aria-label*="秒戻る"]'
+    ],
+    PLAYER_INTERACTIVE_IGNORE:
+      'button, a[href], input, select, textarea, label, [role="button"], [role="menuitem"], [role="dialog"], [data-nvpc-scope="watch-floating-panel"]',
+
+    // 視聴サブUI（コメントリスト・コンテンツツリー・設定/共有パネル）
+    COMMENT_LIST_TRIGGERS: [
+      'div[class*="grid-area_[sidebar]"] [aria-label*="コメントリスト"]',
+      'main aside [aria-label*="コメントリスト"]',
+      '[aria-label*="コメントリスト"]'
+    ],
+    COMMENT_OPEN_BODY: ':scope > div[aria-hidden="false"]',
+    CONTENT_TREE_LINKS: [
+      'div[class*="grid-area_[bottom]"] > section a[href*="commons.nicovideo.jp"]',
+      'section a[data-anchor-area="content_tree"]',
+      'section a[href*="commons.nicovideo.jp"]'
+    ],
+    WATCH_FLOATING_PANELS: [
+      '[data-nvpc-scope="watch-floating-panel"][data-nvpc-part="content"]',
+      '[data-nvpc-part="floating"] > section[data-nvpc-part="content"]'
+    ],
+
+    // ポータル・いいね・トースト
+    LIKE_BUTTONS: [
+      '[data-element-name="like"]',
+      'button[data-element-area="video_action"][aria-label*="いいね"]'
+    ],
+    POPOVER_CONTENTS: '[data-scope="hover-card"][data-part="content"], [data-scope="popover"][data-part="content"]',
+    LIKE_THANKS_CANDIDATES:
+      '[data-scope="hover-card"][data-part="content"], [data-scope="popover"][data-part="content"], [data-scope="dialog"][data-part="content"]',
+    POPOVER_POSITIONER: '[data-part="positioner"]',
+    TOAST_ROOTS: '[data-scope="toast"][data-part="root"]',
+
+    // 自己診断用ページ主要コンテナ
+    SPA_CONTENT: 'div[aria-label="nicovideo-content"]',
+    SPA_HEADER_ANY: ['#CommonHeader + header', '#root > div > header', '#CommonHeader'],
+    LEGACY_TOP: '.TopPage',
+    LEGACY_VIDEO_TOP: '.BaseLayout-container',
+    LEGACY_USER: ['.UserPage', '#UserPage-app', '.BaseUniLayout-main']
+  };
+
+  function toSelectorList(selectors) {
+    return Array.isArray(selectors) ? selectors : [selectors];
+  }
+
+  function queryFirst(selectors, root = document) {
+    if (!root || typeof root.querySelector !== 'function') return null;
+    const list = toSelectorList(selectors);
+    for (let i = 0; i < list.length; i++) {
+      try {
+        const el = root.querySelector(list[i]);
+        if (el) return el;
+      } catch {
+        // ブラウザ未対応セレクタが混ざっても次のフォールバックへ進む
+      }
+    }
+    return null;
+  }
+
+  function queryAllWithFallback(selectors, root = document) {
+    if (!root || typeof root.querySelectorAll !== 'function') return [];
+    const list = toSelectorList(selectors);
+    for (let i = 0; i < list.length; i++) {
+      try {
+        const found = root.querySelectorAll(list[i]);
+        if (found.length > 0) return Array.from(found);
+      } catch {
+        // ブラウザ未対応セレクタが混ざっても次のフォールバックへ進む
+      }
+    }
+    return [];
+  }
+
+  function closestFirst(el, selectors) {
+    if (!el || typeof el.closest !== 'function') return null;
+    const list = toSelectorList(selectors);
+    for (let i = 0; i < list.length; i++) {
+      try {
+        const match = el.closest(list[i]);
+        if (match) return match;
+        // 現在の優先セレクタに一致する要素がページ上に存在する場合、対象外領域のクリック時に誤ってフォールバックへ流さない
+        if (i < list.length - 1 && document.querySelector(list[i])) {
+          return null;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return null;
+  }
+
+  function isMobileViewport() {
+    return mobileMql ? Boolean(mobileMql.matches) : window.innerWidth <= 767;
+  }
+
+  function getPageType() {
+    return document.documentElement.getAttribute('data-nm-page') || detectPageType(location.pathname);
+  }
+
+  function getLayoutMode() {
+    return document.documentElement.getAttribute('data-nm-layout') || 'none';
+  }
+
+  function isMobileActive() {
+    return isMobileViewport() && document.documentElement.getAttribute('data-nm-active') === 'true';
+  }
 
   function detectPageType(pathname) {
     if (/^\/watch\//.test(pathname)) return 'watch';
@@ -37,9 +194,11 @@
     return 'none';
   }
 
-  function ensureViewportMeta() {
-    const docEl = document.documentElement;
-    if (!docEl || docEl.getAttribute('data-nm-layout') !== 'legacy') return;
+  function ensureViewportMeta(layout) {
+    // Legacy ページはサーバー HTML に viewport メタが無く、未挿入時はレイアウト幅が 980px 扱いになって
+    // matchMedia 判定が偽になるため、レイアウト判定が legacy の時点で先に補完する（PC 閲覧時も無害）。
+    const effectiveLayout = layout || detectLayoutMode(detectPageType(location.pathname));
+    if (effectiveLayout !== 'legacy') return;
     const head = document.head || document.getElementsByTagName('head')[0];
     if (!head) return;
     if (document.querySelector('meta[name="viewport"]')) return;
@@ -50,6 +209,8 @@
     head.appendChild(meta);
   }
 
+  let syncMainObserverHook = null;
+
   function syncPageType() {
     const type = detectPageType(location.pathname);
     const layout = detectLayoutMode(type);
@@ -57,28 +218,40 @@
     if (docEl.getAttribute('data-nm-page') !== type) {
       docEl.setAttribute('data-nm-page', type);
     }
-    if (layout !== 'none') {
+    ensureViewportMeta(layout);
+    const isActive = isMobileViewport() && layout !== 'none';
+    if (isActive) {
       if (docEl.getAttribute('data-nm-layout') !== layout) {
         docEl.setAttribute('data-nm-layout', layout);
       }
-    } else if (docEl.hasAttribute('data-nm-layout')) {
-      docEl.removeAttribute('data-nm-layout');
+      if (docEl.getAttribute('data-nm-active') !== 'true') {
+        docEl.setAttribute('data-nm-active', 'true');
+      }
+    } else {
+      if (docEl.hasAttribute('data-nm-layout')) {
+        docEl.removeAttribute('data-nm-layout');
+      }
+      if (docEl.hasAttribute('data-nm-active')) {
+        docEl.removeAttribute('data-nm-active');
+      }
+      if (docEl.hasAttribute('data-nm-fullscreen')) {
+        docEl.removeAttribute('data-nm-fullscreen');
+      }
     }
-    const isActive = type !== 'other';
-    if (isActive && docEl.getAttribute('data-nm-active') !== 'true') {
-      docEl.setAttribute('data-nm-active', 'true');
-    } else if (!isActive && docEl.hasAttribute('data-nm-active')) {
-      docEl.removeAttribute('data-nm-active');
+    if (syncMainObserverHook) {
+      syncMainObserverHook();
     }
-    ensureViewportMeta();
     return type;
   }
 
   // document-start 時点で即座にページ種別とビューポートを同期
   syncPageType();
-  document.addEventListener('DOMContentLoaded', ensureViewportMeta);
+  document.addEventListener('DOMContentLoaded', () => {
+    syncPageType();
+  });
 
   GM_addStyle(`
+    @media ${MOBILE_VIEWPORT_QUERY} {
     /* =========================================
        1. 共通（視聴・検索・ランキング）：横はみ出し＆メニュー開閉時のズレ防止
        ========================================= */
@@ -448,8 +621,6 @@
     html[data-nm-page="newarrival"] #root > div > header form,
     html[data-nm-page="newarrival"] #root > div > header form * {
       outline: none !important;
-      outline-width: 0 !important;
-      outline-color: transparent !important;
       box-shadow: none !important;
       border-color: transparent !important;
       -webkit-tap-highlight-color: transparent !important;
@@ -542,24 +713,115 @@
       box-shadow: 4px 0 24px rgba(0, 0, 0, 0.7) !important;
     }
 
-    /* =========================================
-       4-2. 検索ページ：ニコニ広告非表示・1カラム最適化
-       ========================================= */
-
-    /* 検索結果内のニコニ広告カードを完全非表示 */
-    html[data-nm-page="search"] [data-anchor-detail="nicoad"],
-    html[data-nm-page="search"] a[data-anchor-detail="nicoad"] {
-      display: none !important;
-    }
-
+    /* 一覧系SPA共通：コンテンツ領域・広告枠非表示・横スクロールバー非表示・ページネーション・動画カード子要素 */
     html[data-nm-page="search"] div[aria-label="nicovideo-content"],
-    html[data-nm-page="search"] div[aria-label="nicovideo-content"] > div {
+    html[data-nm-page="search"] div[aria-label="nicovideo-content"] > div,
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"],
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div,
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"],
+    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] > div,
+    html[data-nm-page="newarrival"] div[aria-label="nicovideo-content"],
+    html[data-nm-page="newarrival"] div[aria-label="nicovideo-content"] > div {
       width: 100% !important;
       max-width: 100% !important;
       min-width: 0 !important;
       padding: 8px 10px 24px 10px !important;
       box-sizing: border-box !important;
       display: block !important;
+    }
+
+    html[data-nm-page="search"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="ranking"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="ranking"] [class*="min-w_[468px]"],
+    html[data-nm-page="ranking"] [class*="min-w_[728px]"],
+    html[data-nm-page="ranking"] .z_docked:empty,
+    html[data-nm-page="recommendations"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="recommendations"] [class*="min-w_[468px]"],
+    html[data-nm-page="recommendations"] [class*="min-w_[728px]"],
+    html[data-nm-page="recommendations"] .z_docked:empty,
+    html[data-nm-page="shorts"] .z_docked:empty,
+    html[data-nm-page="newarrival"] [data-anchor-detail="nicoad"],
+    html[data-nm-page="newarrival"] [class*="min-w_[468px]"],
+    html[data-nm-page="newarrival"] [class*="min-w_[728px]"],
+    html[data-nm-page="newarrival"] .z_docked:empty {
+      display: none !important;
+    }
+
+    html[data-nm-page="search"] .grid-area_header > div > div > div:first-child::-webkit-scrollbar,
+    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child > div::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"],
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] {
+      --video-media-object-thumbnail-width: clamp(120px, 38vw, 152px) !important;
+      --video-media-object-thumbnail-height: calc(var(--video-media-object-thumbnail-width) * 9 / 16) !important;
+      grid-template-columns: var(--video-media-object-thumbnail-width) minmax(0, 1fr) !important;
+      gap: 10px !important;
+      align-items: start !important;
+    }
+
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child {
+      max-height: none !important;
+      height: auto !important;
+      min-width: 0 !important;
+      gap: 4px !important;
+    }
+
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p {
+      font-size: 13px !important;
+      line-height: 1.35 !important;
+    }
+
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"],
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"],
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"] {
+      display: none !important;
+    }
+
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] time,
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] p,
+    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"],
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] time,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] p,
+    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"],
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] time,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] p,
+    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
+      font-size: 11px !important;
+    }
+
+    html[data-nm-page="search"] [data-scope="pagination"][data-part="root"],
+    html[data-nm-page="newarrival"] [data-scope="pagination"][data-part="root"] {
+      flex-wrap: wrap !important;
+      justify-content: center !important;
+      gap: 4px !important;
+      max-width: 100% !important;
+    }
+
+    html[data-nm-page="search"] [data-scope="pagination"] a,
+    html[data-nm-page="search"] [data-scope="pagination"] [data-part="ellipsis"],
+    html[data-nm-page="newarrival"] [data-scope="pagination"] a,
+    html[data-nm-page="newarrival"] [data-scope="pagination"] [data-part="ellipsis"] {
+      min-width: 30px !important;
+      height: 30px !important;
+      font-size: 12px !important;
+    }
+
+    /* =========================================
+       4-2. 検索ページ：ニコニ広告非表示・1カラム最適化
+       ========================================= */
+
+    /* 検索結果内のニコニ広告カードを完全非表示 */
+    html[data-nm-page="search"] a[data-anchor-detail="nicoad"] {
+      display: none !important;
     }
 
     html[data-nm-page="search"] div[aria-label="nicovideo-content"] > div > div:has(> .grid-area_header) {
@@ -604,10 +866,6 @@
       scrollbar-width: none !important;
       gap: 6px !important;
       padding-bottom: 2px !important;
-    }
-
-    html[data-nm-page="search"] .grid-area_header > div > div > div:first-child::-webkit-scrollbar {
-      display: none !important;
     }
 
     html[data-nm-page="search"] .grid-area_header > div > div > div:first-child > a {
@@ -686,51 +944,13 @@
       align-items: start !important;
     }
 
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child {
-      max-height: none !important;
-      height: auto !important;
-      min-width: 0 !important;
-      gap: 4px !important;
-    }
-
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p {
-      font-size: 13px !important;
-      line-height: 1.35 !important;
-    }
-
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"] {
-      display: none !important;
-    }
-
     html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] > div:last-child > div:last-child {
       gap: 4px !important;
-    }
-
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] time,
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] p,
-    html[data-nm-page="search"] .grid-area_main [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
-      font-size: 11px !important;
     }
 
     html[data-nm-page="search"] .grid-area_main [class*="grid-tc_repeat("] {
       grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
       gap: 10px !important;
-    }
-
-    /* --- ページネーション --- */
-    html[data-nm-page="search"] [data-scope="pagination"][data-part="root"] {
-      flex-wrap: wrap !important;
-      justify-content: center !important;
-      gap: 4px !important;
-      max-width: 100% !important;
-    }
-
-    html[data-nm-page="search"] [data-scope="pagination"] a,
-    html[data-nm-page="search"] [data-scope="pagination"] [data-part="ellipsis"] {
-      min-width: 30px !important;
-      height: 30px !important;
-      font-size: 12px !important;
     }
 
     /* --- 右カラムだった要素を下配置 --- */
@@ -898,16 +1118,6 @@
     /* =========================================
        4-3. ランキングページ：1カラム化 ＆ ジャンル横スクロール化
        ========================================= */
-    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"],
-    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div {
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
-      padding: 8px 10px 24px 10px !important;
-      box-sizing: border-box !important;
-      display: block !important;
-    }
-
     html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section,
     html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div {
       width: 100% !important;
@@ -916,13 +1126,9 @@
       box-sizing: border-box !important;
     }
 
-    /* PC広告枠・ランキング内ニコニ広告枠（未ロード枠含む）・空スペーサーを非表示 */
-    html[data-nm-page="ranking"] [data-anchor-detail="nicoad"],
+    /* ランキング内ニコニ広告枠（未ロード枠含む）・空スペーサーを非表示 */
     html[data-nm-page="ranking"] [class*="grid-tc_auto_440px"] > div:first-child > div > div[class*="pl_[calc({sizes.x5}"],
     html[data-nm-page="ranking"] [class*="grid-tc_auto_440px"] > div:first-child > div > div:has([class*="serviceColor.nicoad"]),
-    html[data-nm-page="ranking"] [class*="min-w_[468px]"],
-    html[data-nm-page="ranking"] [class*="min-w_[728px]"],
-    html[data-nm-page="ranking"] .z_docked:empty,
     html[data-nm-page="ranking"] div[class*="py_x1_5"]:empty {
       display: none !important;
     }
@@ -949,10 +1155,6 @@
       padding-bottom: 2px !important;
     }
 
-    html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child > div::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-page="ranking"] div[aria-label="nicovideo-content"] > div > section > div:first-child > div:first-child > div > * {
       flex-shrink: 0 !important;
       height: 30px !important;
@@ -974,58 +1176,9 @@
       min-width: 0 !important;
     }
 
-    /* ランキング動画カードのモバイル最適化 */
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] {
-      --video-media-object-thumbnail-width: clamp(120px, 38vw, 152px) !important;
-      --video-media-object-thumbnail-height: calc(var(--video-media-object-thumbnail-width) * 9 / 16) !important;
-      grid-template-columns: var(--video-media-object-thumbnail-width) minmax(0, 1fr) !important;
-      gap: 10px !important;
-      align-items: start !important;
-    }
-
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child {
-      max-height: none !important;
-      height: auto !important;
-      min-width: 0 !important;
-      gap: 4px !important;
-    }
-
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p {
-      font-size: 13px !important;
-      line-height: 1.35 !important;
-    }
-
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"] {
-      display: none !important;
-    }
-
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] time,
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] p,
-    html[data-nm-page="ranking"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
-      font-size: 11px !important;
-    }
-
     /* =========================================
        4-4. おすすめページ：2カラムグリッド ＆ おすすめタグ最適化
        ========================================= */
-    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"],
-    html[data-nm-page="recommendations"] div[aria-label="nicovideo-content"] > div {
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
-      padding: 8px 10px 24px 10px !important;
-      box-sizing: border-box !important;
-      display: block !important;
-    }
-
-    html[data-nm-page="recommendations"] [data-anchor-detail="nicoad"],
-    html[data-nm-page="recommendations"] [class*="min-w_[468px]"],
-    html[data-nm-page="recommendations"] [class*="min-w_[728px]"],
-    html[data-nm-page="recommendations"] .z_docked:empty {
-      display: none !important;
-    }
-
     html[data-nm-page="recommendations"] [class*="grid-tc_1fr_auto"] {
       grid-template-columns: minmax(0, 1fr) !important;
     }
@@ -1096,10 +1249,6 @@
       height: calc(100dvh - 44px) !important;
     }
 
-    html[data-nm-page="shorts"] .z_docked:empty {
-      display: none !important;
-    }
-
     html[data-nm-page="shorts"] div[aria-label="nicovideo-content"] [class*="grid-template-areas_"] {
       grid-template-columns: minmax(0, 1fr) !important;
       width: 100% !important;
@@ -1147,23 +1296,6 @@
     /* =========================================
        4-6. 新着動画ページ：1カラム化 ＆ モバイルカード調整
        ========================================= */
-    html[data-nm-page="newarrival"] div[aria-label="nicovideo-content"],
-    html[data-nm-page="newarrival"] div[aria-label="nicovideo-content"] > div {
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
-      padding: 8px 10px 24px 10px !important;
-      box-sizing: border-box !important;
-      display: block !important;
-    }
-
-    html[data-nm-page="newarrival"] [data-anchor-detail="nicoad"],
-    html[data-nm-page="newarrival"] [class*="min-w_[468px]"],
-    html[data-nm-page="newarrival"] [class*="min-w_[728px]"],
-    html[data-nm-page="newarrival"] .z_docked:empty {
-      display: none !important;
-    }
-
     html[data-nm-page="newarrival"] [class*="grid-tc_minmax(0,_1fr)_auto"] {
       grid-template-columns: minmax(0, 1fr) !important;
       gap: 12px !important;
@@ -1173,51 +1305,6 @@
       width: 100% !important;
       max-width: 100% !important;
       min-width: 0 !important;
-    }
-
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] {
-      --video-media-object-thumbnail-width: clamp(120px, 38vw, 152px) !important;
-      --video-media-object-thumbnail-height: calc(var(--video-media-object-thumbnail-width) * 9 / 16) !important;
-      grid-template-columns: var(--video-media-object-thumbnail-width) minmax(0, 1fr) !important;
-      gap: 10px !important;
-      align-items: start !important;
-    }
-
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child {
-      max-height: none !important;
-      height: auto !important;
-      min-width: 0 !important;
-      gap: 4px !important;
-    }
-
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > a,
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > p {
-      font-size: 13px !important;
-      line-height: 1.35 !important;
-    }
-
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] > div:last-child > div:first-child > div[class*="c_textOnLayer.lowEm"] {
-      display: none !important;
-    }
-
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] time,
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] p,
-    html[data-nm-page="newarrival"] [class*="--video-media-object-thumbnail-width"] a[data-group-ignore="true"] {
-      font-size: 11px !important;
-    }
-
-    html[data-nm-page="newarrival"] [data-scope="pagination"][data-part="root"] {
-      flex-wrap: wrap !important;
-      justify-content: center !important;
-      gap: 4px !important;
-      max-width: 100% !important;
-    }
-
-    html[data-nm-page="newarrival"] [data-scope="pagination"] a,
-    html[data-nm-page="newarrival"] [data-scope="pagination"] [data-part="ellipsis"] {
-      min-width: 30px !important;
-      height: 30px !important;
-      font-size: 12px !important;
     }
 
     /* =========================================
@@ -2089,10 +2176,6 @@
       scrollbar-width: none !important;
     }
 
-    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child > a {
       flex: 0 0 auto !important;
       width: auto !important;
@@ -2299,10 +2382,6 @@
       scrollbar-width: none !important;
     }
 
-    html[data-nm-layout="legacy"] .UniHeaderContainer .OneLineLinkContainer::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-layout="legacy"] .UniHeaderContainer .OneLineLinkContainer-item {
       flex: 0 0 auto !important;
       max-width: none !important;
@@ -2346,6 +2425,46 @@
     html[data-nm-layout="legacy"] .BaseUniLayout-footer .FooterContainer-dwango {
       width: 100% !important;
       margin-top: 10px !important;
+    }
+
+    /* Legacy共通：横スクロールバー非表示・SimpleBar平坦化 */
+    html[data-nm-layout="legacy"] #CommonHeader .nico-CommonHeaderRoot > div > div:has(> div > a[href*="cmnhd_ref"]) > div:first-child::-webkit-scrollbar,
+    html[data-nm-layout="legacy"] .UniHeaderContainer .OneLineLinkContainer::-webkit-scrollbar,
+    html[data-nm-page="top"] .ContentsPickupContainer-wakuItems::-webkit-scrollbar,
+    html[data-nm-page="top"] .ContentsDigestFrame-cards::-webkit-scrollbar,
+    html[data-nm-page="top"] .NicoNewsContainer ul.Tabs::-webkit-scrollbar,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content::-webkit-scrollbar,
+    html[data-nm-page="video_top"] ul.VideoTopGenreListContainer::-webkit-scrollbar,
+    html[data-nm-page="video_top"] .ViewHistoriesContainer-list::-webkit-scrollbar,
+    html[data-nm-page="video_top"] .HotTagsContainer-list::-webkit-scrollbar,
+    html[data-nm-page="user"] .MainMenuContainer-menuList::-webkit-scrollbar,
+    html[data-nm-page="user"] .SideContainer .SubMenuLinkList::-webkit-scrollbar,
+    html[data-nm-page="user"] .SideContainer .InfiniteList::-webkit-scrollbar {
+      display: none !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-wrapper,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-mask,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-offset,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content-wrapper,
+    html[data-nm-page="user"] .SideContainer .simplebar-wrapper,
+    html[data-nm-page="user"] .SideContainer .simplebar-mask,
+    html[data-nm-page="user"] .SideContainer .simplebar-offset,
+    html[data-nm-page="user"] .SideContainer .simplebar-content-wrapper {
+      position: static !important;
+      width: auto !important;
+      height: auto !important;
+      inset: auto !important;
+      overflow: visible !important;
+    }
+
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-placeholder,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-track,
+    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-height-auto-observer-wrapper,
+    html[data-nm-page="user"] .SideContainer .simplebar-placeholder,
+    html[data-nm-page="user"] .SideContainer .simplebar-track,
+    html[data-nm-page="user"] .SideContainer .simplebar-height-auto-observer-wrapper {
+      display: none !important;
     }
 
     /* =========================================
@@ -2469,10 +2588,6 @@
       scrollbar-width: none !important;
     }
 
-    html[data-nm-page="top"] .ContentsPickupContainer-wakuItems::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-page="top"] .StageRecommendVideoCard-wrapper,
     html[data-nm-page="top"] .StageRecommendLiveCard,
     html[data-nm-page="top"] .StageRequestedContentCard {
@@ -2577,10 +2692,6 @@
       scrollbar-width: none !important;
     }
 
-    html[data-nm-page="top"] .ContentsDigestFrame-cards::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-page="top"] .ContentsDigestFrame-card {
       flex: 0 0 156px !important;
       width: 156px !important;
@@ -2617,10 +2728,6 @@
       scrollbar-width: none !important;
       width: 100% !important;
       height: auto !important;
-    }
-
-    html[data-nm-page="top"] .NicoNewsContainer ul.Tabs::-webkit-scrollbar {
-      display: none !important;
     }
 
     html[data-nm-page="top"] .NicoNewsContainer li.Tabs-tab {
@@ -2722,20 +2829,6 @@
       overflow: visible !important;
     }
 
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-wrapper,
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-mask,
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-offset,
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content-wrapper {
-      position: static !important;
-      width: auto !important;
-      height: auto !important;
-      inset: auto !important;
-      overflow: visible !important;
-    }
-
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-placeholder,
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-track,
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-height-auto-observer-wrapper,
     html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div:has(> button),
     html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div:has(> hr),
     html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div:has(> div > button) {
@@ -2753,10 +2846,6 @@
       -webkit-overflow-scrolling: touch !important;
       scrollbar-width: none !important;
       border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
-    }
-
-    html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content::-webkit-scrollbar {
-      display: none !important;
     }
 
     html[data-nm-page="video_top"] #VideoMenuDrawer-app .simplebar-content > div {
@@ -2882,10 +2971,6 @@
       scrollbar-width: none !important;
     }
 
-    html[data-nm-page="video_top"] ul.VideoTopGenreListContainer::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-page="video_top"] li.VideoTopGenreListContainer-item {
       flex: 0 0 auto !important;
       margin: 0 !important;
@@ -2997,11 +3082,6 @@
       height: auto !important;
       -webkit-overflow-scrolling: touch !important;
       scrollbar-width: none !important;
-    }
-
-    html[data-nm-page="video_top"] .ViewHistoriesContainer-list::-webkit-scrollbar,
-    html[data-nm-page="video_top"] .HotTagsContainer-list::-webkit-scrollbar {
-      display: none !important;
     }
 
     html[data-nm-page="video_top"] .ViewHistoriesContainer-list .NC-VideoCardWrapper {
@@ -3200,10 +3280,6 @@
       scrollbar-width: none !important;
     }
 
-    html[data-nm-page="user"] .MainMenuContainer-menuList::-webkit-scrollbar {
-      display: none !important;
-    }
-
     html[data-nm-page="user"] .MainMenuContainer-stickyIntersection {
       width: 100% !important;
     }
@@ -3258,22 +3334,12 @@
       overflow: visible !important;
     }
 
-    html[data-nm-page="user"] .SideContainer .simplebar-wrapper,
-    html[data-nm-page="user"] .SideContainer .simplebar-mask,
-    html[data-nm-page="user"] .SideContainer .simplebar-offset,
-    html[data-nm-page="user"] .SideContainer .simplebar-content-wrapper,
     html[data-nm-page="user"] .SideContainer .simplebar-content {
       position: static !important;
       width: auto !important;
       height: auto !important;
       inset: auto !important;
       overflow: visible !important;
-    }
-
-    html[data-nm-page="user"] .SideContainer .simplebar-placeholder,
-    html[data-nm-page="user"] .SideContainer .simplebar-track,
-    html[data-nm-page="user"] .SideContainer .simplebar-height-auto-observer-wrapper {
-      display: none !important;
     }
 
     html[data-nm-page="user"] .SideContainer .SubMenuLinkList,
@@ -3287,11 +3353,6 @@
       margin: 0 !important;
       -webkit-overflow-scrolling: touch !important;
       scrollbar-width: none !important;
-    }
-
-    html[data-nm-page="user"] .SideContainer .SubMenuLinkList::-webkit-scrollbar,
-    html[data-nm-page="user"] .SideContainer .InfiniteList::-webkit-scrollbar {
-      display: none !important;
     }
 
     html[data-nm-page="user"] .SideContainer .SubMenuLink {
@@ -3507,12 +3568,17 @@
       max-width: calc(100vw - 16px) !important;
       box-sizing: border-box !important;
     }
+    }
   `);
 
   /* =========================================
-     11. SPA遷移監視・全画面監視・コメントリスト拡張同期・設定パネル・いいね制御
+     15. SPA遷移監視・全画面監視・コメントリスト拡張同期・設定パネル・いいね制御・自己診断
      ========================================= */
   function syncFullscreenState() {
+    if (!isMobileActive()) {
+      document.documentElement.removeAttribute('data-nm-fullscreen');
+      return;
+    }
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     if (fsEl) {
       document.documentElement.setAttribute('data-nm-fullscreen', 'true');
@@ -3537,28 +3603,35 @@
     }
   }
 
+  // SPA遷移 (history.pushState / replaceState) は標準の popstate を発火させず、
+  // CSSやイベント側だけではURL変化を即時検知できないため（MutationObserverの負荷削減と両立するため）、
+  // 既存どおり安全にtry/catchおよびFirefox向けexportFunction対応を維持したまま最小限でフックする。
   patchPageMethod(pageWin.history, 'pushState', (orig) => function () {
     const res = orig.apply(this, arguments);
-    syncPageType();
+    try {
+      syncPageType();
+    } catch {
+      // ページ側のSPA遷移処理を阻害しない
+    }
     return res;
   });
   patchPageMethod(pageWin.history, 'replaceState', (orig) => function () {
     const res = orig.apply(this, arguments);
-    syncPageType();
+    try {
+      syncPageType();
+    } catch {
+      // ページ側のSPA遷移処理を阻害しない
+    }
     return res;
   });
   window.addEventListener('popstate', syncPageType);
 
-  /* CommonHeader の通知・プロフィール押下時の scrollUntilHeaderFixedTop(44px自動スクロール) 抑止と相互排他 */
-  const CH_RIGHT_ROW_SEL =
-    '#CommonHeader .nico-CommonHeaderRoot > div:has(> div > a[href*="cmnhd_ref"]) > div:last-child';
-  const CH_BELL_SEL =
-    `${CH_RIGHT_ROW_SEL} > div:has(> svg):not(:has(> div > img)):not(:has(> div > svg))`;
-  const CH_PROFILE_SEL =
-    `${CH_RIGHT_ROW_SEL} > div:has(> div > img), ${CH_RIGHT_ROW_SEL} > div:has(> div > svg)`;
-  const CH_OPEN_PANEL_SEL =
-    '#CommonHeader .nico-CommonHeaderRoot > div:not(:has(> div > a[href*="cmnhd_ref"])):not(:has(> div > a > img)):not(:has(> div > a[href*="header_top_priority"])):not(:empty)';
-
+  /* CommonHeader の通知・プロフィール押下時の scrollUntilHeaderFixedTop(44px自動スクロール) 抑止と相互排他
+     ※CommonHeader.min.js の scrollUntilHeaderFixedTop は、CSSで非表示にした告知バナー分の内部ステート(44px)を参照し、
+       クリックイベント内の同期処理で body.CommonHeader-preventBodyScroll 付与前に window.scrollBy(0, t + 44) を直接呼ぶ。
+       そのためCSSのoverflow抑止では間に合わず、クリック自体を止めるとパネル開閉も不能になるため、
+       対象トリガー押下直後の極短時間かつ該当引数(dx=0, 0<dy<=96)に限定して scrollBy を抑止する必要がある。 */
+  const COMMON_HEADER_SCROLL_GUARD_MS = 150;
   let commonHeaderScrollGuardUntil = 0;
   let savedCommonHeaderScroll = null;
   let savedScrollExpireTimer = null;
@@ -3566,10 +3639,21 @@
   let activeCommonHeaderTrigger = null;
   let isProgrammaticCommonHeaderClose = false;
 
+  function isCommonHeaderAutoScrollCall(args) {
+    // scrollUntilHeaderFixedTop は数値2引数 window.scrollBy(0, t + 44) で下方向小幅スクロールのみを実行する。
+    // オプションオブジェクト形式 ({ top, left })・横スクロール・上スクロール・大きなプログラムスクロールは巻き込まない。
+    if (!args || args.length < 2) return false;
+    const dx = args[0];
+    const dy = args[1];
+    return dx === 0 && typeof dy === 'number' && Number.isFinite(dy) && dy > 0 && dy <= 96;
+  }
+
   patchPageMethod(pageWin, 'scrollBy', (orig) => function () {
     if (
+      isMobileActive() &&
       Date.now() < commonHeaderScrollGuardUntil &&
-      document.documentElement.getAttribute('data-nm-layout') === 'spa'
+      getLayoutMode() === 'spa' &&
+      isCommonHeaderAutoScrollCall(arguments)
     ) {
       return;
     }
@@ -3593,24 +3677,22 @@
   }
 
   function closeCommonHeaderPanel() {
-    if (!document.body || !document.body.classList.contains('CommonHeader-preventBodyScroll')) return;
+    if (!document.body || !document.body.classList.contains(SEL.PREVENT_BODY_SCROLL_CLASS)) return;
 
     let trigger = null;
     if (activeCommonHeaderTrigger === 'bell') {
-      trigger = document.querySelector(CH_BELL_SEL);
+      trigger = queryFirst(SEL.CH_BELL);
     } else if (activeCommonHeaderTrigger === 'profile') {
-      trigger = document.querySelector(CH_PROFILE_SEL);
+      trigger = queryFirst(SEL.CH_PROFILE);
     }
     if (!trigger) {
-      const panel = document.querySelector(CH_OPEN_PANEL_SEL);
-      const isOshirase = Boolean(
-        panel && panel.querySelector('a[href*="oshirase"], a[href*="inform.nicovideo.jp"]')
-      );
-      trigger = document.querySelector(isOshirase ? CH_BELL_SEL : CH_PROFILE_SEL);
+      const panel = queryFirst(SEL.CH_OPEN_PANEL);
+      const isOshirase = Boolean(panel && queryFirst(SEL.CH_OSHIRASE_LINK, panel));
+      trigger = queryFirst(isOshirase ? SEL.CH_BELL : SEL.CH_PROFILE);
     }
     if (!trigger) return;
 
-    commonHeaderScrollGuardUntil = Date.now() + 300;
+    commonHeaderScrollGuardUntil = Date.now() + COMMON_HEADER_SCROLL_GUARD_MS;
     isProgrammaticCommonHeaderClose = true;
     try {
       trigger.click();
@@ -3623,24 +3705,26 @@
     'click',
     (e) => {
       if (isProgrammaticCommonHeaderClose) return;
-      if (document.documentElement.getAttribute('data-nm-layout') !== 'spa') return;
+      if (!isMobileActive()) return;
+      if (getLayoutMode() !== 'spa') return;
       const el = getEventElement(e.target);
       if (!el) return;
 
-      if (el.closest('#CommonHeader .nico-CommonHeaderRoot')) {
-        commonHeaderScrollGuardUntil = Date.now() + 300;
+      if (el.closest(SEL.COMMON_HEADER_ROOT)) {
         const isPanelOpen = Boolean(
-          document.body && document.body.classList.contains('CommonHeader-preventBodyScroll')
+          document.body && document.body.classList.contains(SEL.PREVENT_BODY_SCROLL_CLASS)
         );
-        const bellEl = el.closest(CH_BELL_SEL);
-        const profEl = el.closest(CH_PROFILE_SEL);
+        const bellEl = closestFirst(el, SEL.CH_BELL);
+        const profEl = closestFirst(el, SEL.CH_PROFILE);
 
-        if (bellEl || profEl || el.closest(CH_RIGHT_ROW_SEL)) {
+        // 通知ベル／プロフィール等の右側トリガー操作時のみスクロール抑止を有効化する（展開パネル内リンク等では抑止しない）
+        if (bellEl || profEl || el.closest(SEL.CH_RIGHT_ROW)) {
+          commonHeaderScrollGuardUntil = Date.now() + COMMON_HEADER_SCROLL_GUARD_MS;
           if (!isPanelOpen) {
             savedCommonHeaderScroll = { x: window.scrollX, y: window.scrollY };
             clearTimeout(savedScrollExpireTimer);
             savedScrollExpireTimer = setTimeout(() => {
-              if (!document.body || !document.body.classList.contains('CommonHeader-preventBodyScroll')) {
+              if (!document.body || !document.body.classList.contains(SEL.PREVENT_BODY_SCROLL_CLASS)) {
                 savedCommonHeaderScroll = null;
                 activeCommonHeaderTrigger = null;
               }
@@ -3657,9 +3741,9 @@
       }
 
       if (
-        el.closest('#CommonHeader + header') &&
+        el.closest(SEL.SPA_SUB_HEADER) &&
         document.body &&
-        document.body.classList.contains('CommonHeader-preventBodyScroll')
+        document.body.classList.contains(SEL.PREVENT_BODY_SCROLL_CLASS)
       ) {
         closeCommonHeaderPanel();
       }
@@ -3672,6 +3756,7 @@
     () => {
       if (!pendingCommonHeaderClick) return;
       pendingCommonHeaderClick = false;
+      if (!isMobileActive()) return;
       restoreCommonHeaderScrollIfMoved();
     },
     false
@@ -3682,10 +3767,18 @@
   function setupBodyScrollClassObserver() {
     if (bodyObserverAttached || !document.body) return;
     bodyObserverAttached = true;
-    wasPreventBodyScroll = document.body.classList.contains('CommonHeader-preventBodyScroll');
+    wasPreventBodyScroll = document.body.classList.contains(SEL.PREVENT_BODY_SCROLL_CLASS);
     const bodyObserver = new MutationObserver(() => {
       if (!document.body) return;
-      const isPrevent = document.body.classList.contains('CommonHeader-preventBodyScroll');
+      const isPrevent = document.body.classList.contains(SEL.PREVENT_BODY_SCROLL_CLASS);
+      if (!isMobileActive()) {
+        savedCommonHeaderScroll = null;
+        activeCommonHeaderTrigger = null;
+        pendingCommonHeaderClick = false;
+        commonHeaderScrollGuardUntil = 0;
+        wasPreventBodyScroll = isPrevent;
+        return;
+      }
       if (isPrevent && !wasPreventBodyScroll) {
         clearTimeout(savedScrollExpireTimer);
         restoreCommonHeaderScrollIfMoved();
@@ -3713,13 +3806,13 @@
   setupBodyScrollClassObserver();
 
   function syncCommentListState() {
-    if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
-    const headerTrigger = document.querySelector('div[class*="grid-area_[sidebar]"] [aria-label*="コメントリスト"]');
+    if (!isMobileActive() || getPageType() !== 'watch') return;
+    const headerTrigger = queryFirst(SEL.COMMENT_LIST_TRIGGERS);
     if (!headerTrigger) return;
     const section = headerTrigger.closest('section');
     if (!section) return;
 
-    const openBody = section.querySelector(':scope > div[aria-hidden="false"]');
+    const openBody = section.querySelector(SEL.COMMENT_OPEN_BODY);
     const isOpen = Boolean(openBody && openBody.style.display !== 'none');
     const wasOpen = section.getAttribute('data-nm-comment-open') === 'true';
 
@@ -3734,10 +3827,8 @@
   }
 
   function setupContentTreeToggle() {
-    if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
-    const treeLink = document.querySelector(
-      'div[class*="grid-area_[bottom]"] > section a[href*="commons.nicovideo.jp"]'
-    );
+    if (!isMobileActive() || getPageType() !== 'watch') return;
+    const treeLink = queryFirst(SEL.CONTENT_TREE_LINKS);
     if (!treeLink) return;
     const section = treeLink.closest('section');
     if (!section) return;
@@ -3753,7 +3844,9 @@
     if (header && header.getAttribute('data-nm-tree-bound') !== 'true') {
       header.setAttribute('data-nm-tree-bound', 'true');
       header.addEventListener('click', (e) => {
-        if (e.target.closest('a, button')) return;
+        if (!isMobileActive()) return;
+        const el = getEventElement(e.target);
+        if (!el || el.closest('a, button')) return;
         if (section.children.length <= 1) return;
         if (section.getAttribute('data-nm-tree-open') === 'true') {
           section.removeAttribute('data-nm-tree-open');
@@ -3765,7 +3858,8 @@
   }
 
   function fixFloatingPanels() {
-    const panels = document.querySelectorAll('[data-nvpc-scope="watch-floating-panel"][data-nvpc-part="content"]');
+    if (!isMobileActive() || getPageType() !== 'watch') return;
+    const panels = queryAllWithFallback(SEL.WATCH_FLOATING_PANELS);
     panels.forEach((panel) => {
       let target = panel;
       let cur = panel.parentElement;
@@ -3782,11 +3876,27 @@
     });
   }
 
+  const LIKE_COMPLETE_TOAST_RE = /^「?いいね！?」?(?:しました|を解除しました)[。！!]?$/;
+
+  function isLikeCompletionToast(toast) {
+    // 失敗トーストやログイン案内、動画タイトルに「いいね」を含むマイリスト通知等を誤非表示にしないよう、
+    // エラー種別を除外し、タイトル／本文が「いいね！しました／解除しました」の完全一致文言のときのみ対象にする。
+    if (!toast || toast.getAttribute('data-type') === 'error') return false;
+    const parts = toast.querySelectorAll('[data-part="title"], [data-part="description"]');
+    const targets = parts.length > 0 ? Array.from(parts) : [toast];
+    for (let i = 0; i < targets.length; i++) {
+      const normalized = (targets[i].textContent || '').replace(/\s+/g, '');
+      if (LIKE_COMPLETE_TOAST_RE.test(normalized)) return true;
+    }
+    return false;
+  }
+
   function suppressLikeToasts() {
-    const toasts = document.querySelectorAll('[data-scope="toast"][data-part="root"]');
+    const page = getPageType();
+    if (!isMobileActive() || (page !== 'watch' && page !== 'shorts')) return;
+    const toasts = document.querySelectorAll(SEL.TOAST_ROOTS);
     toasts.forEach((toast) => {
-      const text = toast.textContent || '';
-      if (text.includes('いいね')) {
+      if (isLikeCompletionToast(toast)) {
         if (toast.getAttribute('data-nm-hide-toast') !== 'true') {
           toast.setAttribute('data-nm-hide-toast', 'true');
         }
@@ -3796,7 +3906,7 @@
 
   function getLikeTriggerIds() {
     const ids = new Set();
-    const likeBtn = document.querySelector('[data-element-name="like"]');
+    const likeBtn = queryFirst(SEL.LIKE_BUTTONS);
     if (!likeBtn) return ids;
     const btnId = likeBtn.id || '';
     const m = btnId.match(/^(?:hover-card|popover|dialog):([^:]+):trigger$/);
@@ -3825,15 +3935,15 @@
   }
 
   function setupLikeThanksPopovers() {
+    const page = getPageType();
+    if (!isMobileActive() || (page !== 'watch' && page !== 'shorts')) return;
     const likeIds = getLikeTriggerIds();
-    const contents = document.querySelectorAll(
-      '[data-scope="hover-card"][data-part="content"], [data-scope="popover"][data-part="content"], [data-scope="dialog"][data-part="content"]'
-    );
+    const contents = document.querySelectorAll(SEL.LIKE_THANKS_CANDIDATES);
 
     contents.forEach((content) => {
       if (!isLikeThanksContent(content, likeIds)) return;
 
-      const pos = content.closest('[data-part="positioner"]') || content.parentElement;
+      const pos = content.closest(SEL.POPOVER_POSITIONER) || content.parentElement;
 
       if (content.getAttribute('data-nm-like-thanks') !== 'true') {
         content.setAttribute('data-nm-like-thanks', 'true');
@@ -3869,7 +3979,7 @@
             document.dispatchEvent(
               new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })
             );
-            const likeBtn = document.querySelector('[data-element-name="like"]');
+            const likeBtn = queryFirst(SEL.LIKE_BUTTONS);
             if (likeBtn) {
               likeBtn.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true }));
               likeBtn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
@@ -3886,9 +3996,8 @@
   }
 
   function clampPopovers() {
-    const contents = document.querySelectorAll(
-      '[data-scope="hover-card"][data-part="content"], [data-scope="popover"][data-part="content"]'
-    );
+    if (!isMobileActive() || getLayoutMode() !== 'spa') return;
+    const contents = document.querySelectorAll(SEL.POPOVER_CONTENTS);
     if (!contents.length) return;
     const vw = window.innerWidth;
     contents.forEach((content) => {
@@ -3934,26 +4043,117 @@
     });
   }
 
-  function isPlayerTickMutation(mutations) {
+  function runSpaDomSync() {
+    if (!isMobileActive() || getLayoutMode() !== 'spa') return;
+    const page = getPageType();
+    if (page === 'watch') {
+      syncCommentListState();
+      setupContentTreeToggle();
+      fixFloatingPanels();
+      setupLikeThanksPopovers();
+      suppressLikeToasts();
+    } else if (page === 'shorts') {
+      setupLikeThanksPopovers();
+      suppressLikeToasts();
+    }
+    clampPopovers();
+  }
+
+  const PORTAL_OR_FLOATING_SEL =
+    '[data-scope="popover"], [data-scope="hover-card"], [data-scope="dialog"], [data-scope="toast"], [data-nvpc-scope="watch-floating-panel"], [data-nvpc-part="floating"], [data-nm-floating-wrapper="true"]';
+  const POPOVER_CHECK_SEL = '[data-scope="hover-card"], [data-scope="popover"]';
+  const LIST_SPA_PAGES = new Set(['search', 'ranking', 'recommendations', 'newarrival']);
+
+  function hasPopoverInAddedNodes(mutation) {
+    if (!mutation.addedNodes || !mutation.addedNodes.length) return false;
+    for (let i = 0; i < mutation.addedNodes.length; i++) {
+      const node = mutation.addedNodes[i];
+      if (!node || node.nodeType !== 1) continue;
+      if (node.matches(POPOVER_CHECK_SEL) || node.querySelector(POPOVER_CHECK_SEL)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isStyleRelevantTarget(targetEl) {
+    if (
+      targetEl.matches(
+        '[data-part="positioner"], [data-part="content"], [data-nvpc-scope="watch-floating-panel"], [data-nm-floating-wrapper="true"], [data-nvpc-part="floating"], [aria-hidden]'
+      )
+    ) {
+      return true;
+    }
+    return Boolean(targetEl.querySelector('[data-nvpc-scope="watch-floating-panel"][data-nvpc-part="content"]'));
+  }
+
+  let observerMode = 'disconnected'; // 'disconnected' | 'legacy-head' | 'spa-doc' | 'spa-body'
+  let lastUrl = location.href;
+  let rafScheduled = false;
+
+  function shouldIgnoreMutations(mutations) {
+    if (observerMode === 'legacy-head') {
+      return !document.head;
+    }
+    if (observerMode === 'spa-doc') {
+      return !document.body;
+    }
+    if (!isMobileActive() || getLayoutMode() !== 'spa') {
+      return true;
+    }
+    if (location.href !== lastUrl) {
+      return false;
+    }
+
+    const page = getPageType();
+    const isListSpa = LIST_SPA_PAGES.has(page);
+    const hasActivePopovers = isListSpa
+      ? Boolean(document.querySelector('[data-scope="hover-card"][data-part="content"], [data-scope="popover"][data-part="content"], [data-nm-dx]'))
+      : false;
+
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
-      if (m.type !== 'attributes' || m.attributeName !== 'style') return false;
-      const target = m.target;
-      if (!target || typeof target.closest !== 'function') return false;
-      if (!target.closest('[data-styling-area="floating"], [data-name="stage"]')) return false;
+      const targetEl = getEventElement(m.target);
+      if (!targetEl) continue;
+      if (targetEl.tagName === 'HEAD' || targetEl.closest('head')) continue;
+
+      // プレイヤー内部（ステージ・コメント描画・プログレスバー等）の頻繁な変異は除外。
+      // 設定パネル([data-nvpc-scope="watch-floating-panel"])は fullscreen-target 外にマウントされるため除外の影響を受けない。
+      if (targetEl.closest('[data-styling-name="fullscreen-target"]') && !targetEl.closest(PORTAL_OR_FLOATING_SEL)) {
+        continue;
+      }
+
+      // コメントリスト展開時の仮想スクロール行追加・スタイル更新は除外（親の開閉属性 div[aria-hidden] 自体は通す）
+      const commentBody = targetEl.closest('div[class*="grid-area_[sidebar]"] section > div[aria-hidden]');
+      if (commentBody && targetEl !== commentBody && !targetEl.closest(PORTAL_OR_FLOATING_SEL)) {
+        continue;
+      }
+
+      if (m.type === 'attributes' && m.attributeName === 'style' && !isStyleRelevantTarget(targetEl)) {
+        continue;
+      }
+
+      // 一覧系SPAページでは、URL変化もポップオーバー開閉も無い通常スクロール／カード追加でrAFを起こさない
+      if (isListSpa && !hasActivePopovers) {
+        const hasPopoverTarget = Boolean(targetEl.closest(POPOVER_CHECK_SEL)) || hasPopoverInAddedNodes(m);
+        if (!hasPopoverTarget) continue;
+      }
+
+      return false;
     }
     return true;
   }
 
-  let lastUrl = location.href;
-  let rafScheduled = false;
   const observer = new MutationObserver((mutations) => {
-    if (isPlayerTickMutation(mutations)) return;
+    if (shouldIgnoreMutations(mutations)) return;
     if (rafScheduled) return;
     rafScheduled = true;
     requestAnimationFrame(() => {
       rafScheduled = false;
-      syncPageType();
+      const modeBeforeSync = observerMode;
+      if (modeBeforeSync === 'legacy-head' || modeBeforeSync === 'spa-doc' || location.href !== lastUrl) {
+        syncPageType();
+      }
       if (location.href !== lastUrl) {
         lastUrl = location.href;
         savedCommonHeaderScroll = null;
@@ -3961,36 +4161,162 @@
         document.querySelectorAll('[data-nm-dismissed="true"]').forEach((el) => {
           el.removeAttribute('data-nm-dismissed');
         });
+        syncFullscreenState();
       }
       setupBodyScrollClassObserver();
-      syncFullscreenState();
-      syncCommentListState();
-      setupContentTreeToggle();
-      fixFloatingPanels();
-      setupLikeThanksPopovers();
-      suppressLikeToasts();
-      clampPopovers();
+      runSpaDomSync();
     });
   });
 
-  if (document.documentElement) {
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['style', 'data-state', 'hidden', 'aria-hidden']
-    });
+  function syncMainObserver() {
+    const layout = getLayoutMode();
+    const rawPage = detectPageType(location.pathname);
+    const rawLayout = detectLayoutMode(rawPage);
+    let desiredMode = 'disconnected';
+    let targetNode = null;
+    let options = null;
+
+    if (rawLayout === 'legacy' && !document.querySelector('meta[name="viewport"]') && document.documentElement) {
+      // document-start 直後は head が未生成のため、head 出現までだけ監視して viewport メタを補完する
+      desiredMode = 'legacy-head';
+      targetNode = document.documentElement;
+      options = { childList: true, subtree: false };
+    } else if (isMobileActive() && layout === 'spa') {
+      if (document.body) {
+        desiredMode = 'spa-body';
+        targetNode = document.body;
+        options = {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'data-state', 'hidden', 'aria-hidden']
+        };
+      } else if (document.documentElement) {
+        desiredMode = 'spa-doc';
+        targetNode = document.documentElement;
+        options = { childList: true, subtree: false };
+      }
+    }
+
+    if (desiredMode === observerMode) return;
+    observer.disconnect();
+    observerMode = desiredMode;
+    if (targetNode && options) {
+      observer.observe(targetNode, options);
+    }
   }
 
+  // 主要セレクタが見つからない場合にコンソールへ1回だけ警告を出す自己診断
+  const warnedDiagnosticKeys = new Set();
+  let diagnosticTimer = null;
+  let diagnosticLoadPending = false;
+  let lastDiagnosticUrl = '';
+
+  function reportMissingSelector(page, key, selectors) {
+    const id = `${page}:${key}`;
+    if (warnedDiagnosticKeys.has(id)) return;
+    warnedDiagnosticKeys.add(id);
+    const desc = toSelectorList(selectors).join(' | ');
+    console.warn(
+      `[NicoPocket] 自己診断: ${page} ページで主要要素「${key}」が見つかりません (${desc})。ニコニコ動画側のDOM変更の可能性があります。`
+    );
+  }
+
+  function runSelectorDiagnostics() {
+    if (!isMobileActive()) return;
+    const page = getPageType();
+    if (page === 'other') return;
+
+    if (page === 'watch') {
+      if (!queryFirst(SEL.SPA_HEADER_ANY)) reportMissingSelector(page, 'ヘッダー', SEL.SPA_HEADER_ANY);
+      if (!queryFirst(SEL.SPA_CONTENT)) reportMissingSelector(page, 'コンテンツ領域', SEL.SPA_CONTENT);
+      const hasPlayer = Boolean(queryFirst(SEL.FULLSCREEN_TARGET) || queryFirst(SEL.PLAYER_VIDEO));
+      if (!hasPlayer) {
+        reportMissingSelector(page, 'プレイヤー', SEL.FULLSCREEN_TARGET);
+      } else {
+        if (!queryFirst(SEL.FLOATING_BAR)) reportMissingSelector(page, 'プレイヤー操作バー', SEL.FLOATING_BAR);
+        if (!queryFirst(SEL.COMMENT_LIST_TRIGGERS)) {
+          reportMissingSelector(page, 'コメントリスト', SEL.COMMENT_LIST_TRIGGERS);
+        }
+      }
+      return;
+    }
+
+    if (getLayoutMode() === 'spa') {
+      if (!queryFirst(SEL.SPA_HEADER_ANY)) reportMissingSelector(page, 'ヘッダー', SEL.SPA_HEADER_ANY);
+      if (!queryFirst(SEL.SPA_CONTENT)) reportMissingSelector(page, 'メイン領域', SEL.SPA_CONTENT);
+      return;
+    }
+
+    if (!queryFirst(SEL.COMMON_HEADER)) {
+      reportMissingSelector(page, '共通ヘッダー', SEL.COMMON_HEADER);
+    }
+    if (page === 'top' && !queryFirst(SEL.LEGACY_TOP)) {
+      reportMissingSelector(page, 'トップ本体', SEL.LEGACY_TOP);
+    } else if (page === 'video_top' && !queryFirst(SEL.LEGACY_VIDEO_TOP)) {
+      reportMissingSelector(page, '動画トップ本体', SEL.LEGACY_VIDEO_TOP);
+    } else if (page === 'user' && !queryFirst(SEL.LEGACY_USER)) {
+      reportMissingSelector(page, 'ユーザーページ本体', SEL.LEGACY_USER);
+    }
+  }
+
+  function scheduleSelectorDiagnostics(forceReschedule = false) {
+    if (!isMobileActive()) {
+      clearTimeout(diagnosticTimer);
+      diagnosticTimer = null;
+      return;
+    }
+    const curUrl = location.href;
+    if (!forceReschedule && curUrl === lastDiagnosticUrl && (diagnosticTimer !== null || diagnosticLoadPending)) {
+      return;
+    }
+    lastDiagnosticUrl = curUrl;
+    clearTimeout(diagnosticTimer);
+    if (document.readyState !== 'complete') {
+      if (!diagnosticLoadPending) {
+        diagnosticLoadPending = true;
+        window.addEventListener(
+          'load',
+          () => {
+            diagnosticLoadPending = false;
+            scheduleSelectorDiagnostics(true);
+          },
+          { once: true }
+        );
+      }
+      return;
+    }
+    diagnosticTimer = setTimeout(() => {
+      diagnosticTimer = null;
+      runSelectorDiagnostics();
+    }, 3000);
+  }
+
+  syncMainObserverHook = () => {
+    syncMainObserver();
+    scheduleSelectorDiagnostics();
+  };
+  syncMainObserver();
+  scheduleSelectorDiagnostics(true);
+  document.addEventListener('DOMContentLoaded', () => {
+    setupBodyScrollClassObserver();
+    syncMainObserver();
+    runSpaDomSync();
+  });
+
   document.addEventListener('click', (e) => {
-    if (e.target.closest('[aria-label*="コメントリスト"]')) {
+    if (!isMobileActive()) return;
+    const el = getEventElement(e.target);
+    if (!el) return;
+
+    if (closestFirst(el, SEL.COMMENT_LIST_TRIGGERS)) {
       setTimeout(syncCommentListState, 60);
       setTimeout(() => window.dispatchEvent(new Event('resize')), 100);
       setTimeout(() => window.dispatchEvent(new Event('resize')), 280);
       setTimeout(() => window.dispatchEvent(new Event('resize')), 500);
     }
 
-    const likeBtn = e.target.closest('[data-element-name="like"]');
+    const likeBtn = closestFirst(el, SEL.LIKE_BUTTONS);
     if (likeBtn) {
       const params = likeBtn.getAttribute('data-element-params') || '';
       const isCurrentlyLiked = /"current"\s*:\s*true/.test(params);
@@ -4011,7 +4337,7 @@
   }, true);
 
   /* =========================================
-     12. 動画タップ挙動の制御（左右／中央ゾーン分割 ＋ 公式10秒ボタン経由の連続タップシーク）
+     16. 動画タップ挙動の制御（左右／中央ゾーン分割 ＋ 公式10秒ボタン経由の連続タップシーク）
      ・中央40% タップ             → 再生／一時停止（そのまま）
      ・左30% / 右30% 1回タップ     → 再生を止めずにシークバー表示オン／オフ
      ・右30% 連続2回タップ         → +10秒スキップ（3回:+20秒、4回:+30秒…）
@@ -4032,11 +4358,11 @@
   let isProgrammaticSeekClick = false;
 
   function getFloatingBar() {
-    return document.querySelector('[data-styling-area="floating"]');
+    return queryFirst(SEL.FLOATING_BAR);
   }
 
   function getVideo() {
-    return document.querySelector('[data-styling-name="fullscreen-target"] video');
+    return queryFirst(SEL.PLAYER_VIDEO);
   }
 
   function hideControls() {
@@ -4110,11 +4436,7 @@
     // 公式の「10 秒送る／10 秒戻る」ボタン経由でシークを実行し、
     // シークバー・時間表示・コメント描画エンジンを完全に同期させる
     const isForward = deltaSec > 0;
-    const exactLabel = isForward ? '10 秒送る' : '10 秒戻る';
-    const partialText = isForward ? '秒送る' : '秒戻る';
-    const btn =
-      document.querySelector(`[data-styling-area="floating"] button[aria-label="${exactLabel}"]`) ||
-      document.querySelector(`[data-styling-area="floating"] button[aria-label*="${partialText}"]`);
+    const btn = queryFirst(isForward ? SEL.SEEK_FORWARD_BTNS : SEL.SEEK_BACKWARD_BTNS);
 
     if (btn && !btn.disabled) {
       const m = (btn.getAttribute('aria-label') || '').match(/(\d+)\s*秒/);
@@ -4179,39 +4501,55 @@
   }
 
   document.addEventListener('pointerdown', (e) => {
-    if (isProgrammaticSeekClick) return;
-    if (e.target.closest('[data-styling-area="floating"]')) {
+    if (isProgrammaticSeekClick || !isMobileActive()) return;
+    const el = getEventElement(e.target);
+    if (!el) return;
+    if (closestFirst(el, SEL.FLOATING_BAR)) {
       showControls();
     }
   }, true);
 
   // 左右エリアでのダブルクリックによるPC版全画面化などの誤動作を防止
   document.addEventListener('dblclick', (e) => {
-    if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
-    const playerArea = e.target.closest('[data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child');
+    if (!isMobileActive() || getPageType() !== 'watch') return;
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const el = getEventElement(e.target);
+    if (!el) return;
+
+    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
     if (!playerArea) return;
-    if (e.target.closest('[data-styling-area="floating"]')) return;
+    if (closestFirst(el, SEL.FLOATING_BAR) || el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) return;
 
     const rect = playerArea.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
     if (relX < SIDE_ZONE_RATIO || relX > (1 - SIDE_ZONE_RATIO)) {
+      // documentキャプチャ段階のstopPropagation()のみで#rootのReact全画面ハンドラを遮断でき、
+      // stopImmediatePropagation()を避けることで同じdocument上の他拡張リスナーを阻害しない。
       e.preventDefault();
       e.stopPropagation();
-      e.stopImmediatePropagation();
     }
   }, true);
 
   document.addEventListener('click', (e) => {
-    if (isProgrammaticSeekClick) return;
-    if (document.documentElement.getAttribute('data-nm-page') !== 'watch') return;
+    if (isProgrammaticSeekClick || !isMobileActive()) return;
+    if (getPageType() !== 'watch') return;
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const el = getEventElement(e.target);
+    if (!el) return;
 
-    const playerArea = e.target.closest('[data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child');
+    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
     if (!playerArea) return;
 
-    if (e.target.closest('[data-styling-area="floating"]')) {
+    if (closestFirst(el, SEL.FLOATING_BAR)) {
       cancelPendingSingleTap();
       resetSeekChain();
       scheduleHide();
+      return;
+    }
+
+    if (el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) {
       return;
     }
 
@@ -4223,9 +4561,10 @@
     const side = relX < SIDE_ZONE_RATIO ? 'left' : relX > (1 - SIDE_ZONE_RATIO) ? 'right' : null;
 
     if (side) {
+      // documentキャプチャ段階のstopPropagation()のみで#rootのReact再生/停止ハンドラへの到達を止め、
+      // 同じdocumentに同居する他の拡張機能・スクリプトのリスナーを止めないようにする。
       e.preventDefault();
       e.stopPropagation();
-      e.stopImmediatePropagation();
 
       // すでに同じ側で連続シーク中（3回目以降）なら即座にさらに10秒スキップ／戻す
       if (seekChainSide === side) {
@@ -4270,4 +4609,49 @@
       }, 60);
     }
   }, true);
+
+  // 画面回転やウィンドウリサイズで境界を跨いだ際、再読み込みなしで即座に有効/無効を切り替える
+  function clearMobileInlineOverrides() {
+    document.querySelectorAll('[data-nm-dx]').forEach((el) => {
+      el.style.removeProperty('translate');
+      delete el.dataset.nmDx;
+    });
+  }
+
+  function handleViewportModeChange() {
+    syncPageType();
+    if (!isMobileActive()) {
+      clearMobileInlineOverrides();
+      cancelPendingSingleTap();
+      resetSeekChain();
+      hideControls();
+      clearTimeout(savedScrollExpireTimer);
+      savedCommonHeaderScroll = null;
+      activeCommonHeaderTrigger = null;
+      pendingCommonHeaderClick = false;
+      commonHeaderScrollGuardUntil = 0;
+      return;
+    }
+    syncFullscreenState();
+    runSpaDomSync();
+    scheduleSelectorDiagnostics(true);
+  }
+
+  if (mobileMql) {
+    if (typeof mobileMql.addEventListener === 'function') {
+      mobileMql.addEventListener('change', handleViewportModeChange);
+    } else if (typeof mobileMql.addListener === 'function') {
+      mobileMql.addListener(handleViewportModeChange);
+    }
+  }
+
+  let resizeRafScheduled = false;
+  window.addEventListener('resize', () => {
+    if (!isMobileActive() || resizeRafScheduled) return;
+    resizeRafScheduled = true;
+    requestAnimationFrame(() => {
+      resizeRafScheduled = false;
+      clampPopovers();
+    });
+  });
 })();
