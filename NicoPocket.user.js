@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.3.1
-// @description  PC版ニコニコ動画（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
+// @version      0.3.2
+// @description  スマホ版ニコニコ動画からPC版へ自動移行し、PC版（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
+// @match        https://sp.nicovideo.jp/*
 // @updateURL    https://raw.githubusercontent.com/rhawkzkp/NicoPocket/main/NicoPocket.user.js
 // @downloadURL  https://raw.githubusercontent.com/rhawkzkp/NicoPocket/main/NicoPocket.user.js
 // @run-at       document-start
@@ -17,8 +18,126 @@
   'use strict';
 
   /* =========================================
-     0. 画面幅ガード・主要セレクタ定数・共通判定ヘルパー
+     0. スマホ版→PC版自動移行・画面幅ガード・主要セレクタ定数・共通判定ヘルパー
      ========================================= */
+  const SP_HOST = 'sp.nicovideo.jp';
+  const PC_HOST = 'www.nicovideo.jp';
+  const SP_REDIRECT_EXCLUDED_PATH_RE = /^\/(?:v\d+\/change_mode|api)(?:\/|$)/i;
+  const SP_REDIRECT_GUARD_KEY = 'nm_sp_redirect_guard';
+  const SP_REDIRECT_GUARD_WINDOW_MS = 5000;
+  const SP_REDIRECT_MAX_ATTEMPTS = 2;
+
+  function hasUsePcCookie() {
+    try {
+      return /(?:^|;\s*)usepc=1(?:;|$)/.test(document.cookie || '');
+    } catch {
+      return false;
+    }
+  }
+
+  function ensureUsePcCookie() {
+    if (hasUsePcCookie()) return true;
+    try {
+      document.cookie = 'usepc=1; domain=.nicovideo.jp; path=/; max-age=31536000; Secure; SameSite=Lax';
+    } catch {
+      return false;
+    }
+    return hasUsePcCookie();
+  }
+
+  function buildPcUrlFromSp(rawUrl, options = {}) {
+    let url;
+    try {
+      url = new URL(rawUrl, location.href);
+    } catch {
+      return null;
+    }
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname.toLowerCase() !== SP_HOST) {
+      return null;
+    }
+    if (SP_REDIRECT_EXCLUDED_PATH_RE.test(url.pathname)) {
+      return null;
+    }
+    url.protocol = 'https:';
+    url.hostname = PC_HOST;
+    if (url.port === '80' || url.port === '443') {
+      url.port = '';
+    }
+    if (options.forceRedirectedParam) {
+      url.searchParams.set('redirected', '1');
+    } else if (options.stripRedirectedParam && url.searchParams.get('redirected') === '1') {
+      url.searchParams.delete('redirected');
+    }
+    return url.href;
+  }
+
+  function redirectFromSpHostIfNeeded() {
+    if (location.hostname.toLowerCase() !== SP_HOST) return false;
+    if (SP_REDIRECT_EXCLUDED_PATH_RE.test(location.pathname)) return true;
+
+    const cookieReady = ensureUsePcCookie();
+    const guardKey = buildPcUrlFromSp(location.href, { stripRedirectedParam: true }) || location.pathname;
+    const now = Date.now();
+    let attempt = 1;
+    let storageAvailable = false;
+
+    try {
+      const rawGuard = window.sessionStorage.getItem(SP_REDIRECT_GUARD_KEY);
+      let prevCount = 0;
+      if (rawGuard) {
+        const parsed = JSON.parse(rawGuard);
+        if (
+          parsed &&
+          parsed.key === guardKey &&
+          typeof parsed.ts === 'number' &&
+          now - parsed.ts < SP_REDIRECT_GUARD_WINDOW_MS &&
+          typeof parsed.count === 'number'
+        ) {
+          prevCount = parsed.count;
+        }
+      }
+      attempt = prevCount + 1;
+      if (attempt > SP_REDIRECT_MAX_ATTEMPTS) {
+        console.warn('[NicoPocket] SP→PC 自動移行のループを検知したため、リダイレクトを中止しました。', location.href);
+        return true;
+      }
+      window.sessionStorage.setItem(
+        SP_REDIRECT_GUARD_KEY,
+        JSON.stringify({ key: guardKey, ts: now, count: attempt })
+      );
+      storageAvailable = true;
+    } catch {
+      storageAvailable = false;
+    }
+
+    if (!storageAvailable) {
+      try {
+        const curParams = new URLSearchParams(location.search);
+        if (curParams.get('redirected') === '1' && document.referrer) {
+          const refUrl = new URL(document.referrer);
+          if (refUrl.hostname.toLowerCase() === PC_HOST && refUrl.pathname === location.pathname) {
+            console.warn('[NicoPocket] SP→PC 自動移行のループを検知したため、リダイレクトを中止しました。', location.href);
+            return true;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const forceRedirectedParam = !cookieReady || !storageAvailable || attempt >= 2;
+    const targetUrl = buildPcUrlFromSp(location.href, {
+      forceRedirectedParam,
+      stripRedirectedParam: !forceRedirectedParam
+    });
+    if (targetUrl) {
+      window.location.replace(targetUrl);
+    }
+    return true;
+  }
+
+  if (redirectFromSpHostIfNeeded()) return;
+
   // スマホ縦向き（幅767px以下）に加え、スマホ横向き（932×430 等を含む幅960px以下×高さ500px以下のタッチ端末）でのみ有効化する。
   // Media Queries Level 3 互換のためカンマ区切り要素に余分な外側括弧を付けない。
   // 画面回転・リサイズで境界を跨いだ際は再読み込みなしで即座に有効/無効を切り替える。
@@ -219,6 +338,9 @@
       docEl.setAttribute('data-nm-page', type);
     }
     ensureViewportMeta(layout);
+    if (isMobileViewport()) {
+      ensureUsePcCookie();
+    }
     const isActive = isMobileViewport() && layout !== 'none';
     if (isActive) {
       if (docEl.getAttribute('data-nm-layout') !== layout) {
@@ -2494,6 +2616,7 @@
       padding-right: 0 !important;
     }
 
+    html[data-nm-page="top"] .SmartPhoneLeadContainer,
     html[data-nm-page="top"] .PcUniTop228x1024SideWallLeftAdContainer,
     html[data-nm-page="top"] .PcUniTop228x1024SideWallRightAdContainer,
     html[data-nm-page="top"] .TopPage-billboardAdSection,
@@ -4304,6 +4427,33 @@
     runSpaDomSync();
   });
 
+  function rewriteSpAnchorHref(el) {
+    if (!el || typeof el.closest !== 'function') return;
+    const anchor = el.closest('a[href]');
+    if (!anchor) return;
+    const rawHref = anchor.getAttribute('href');
+    if (!rawHref || !/sp\.nicovideo\.jp/i.test(rawHref)) return;
+    const cookieReady = ensureUsePcCookie();
+    const pcUrl = buildPcUrlFromSp(anchor.href || rawHref, {
+      forceRedirectedParam: !cookieReady,
+      stripRedirectedParam: cookieReady
+    });
+    if (pcUrl && pcUrl !== rawHref) {
+      anchor.setAttribute('href', pcUrl);
+    }
+  }
+
+  ['pointerdown', 'click', 'contextmenu'].forEach((eventType) => {
+    document.addEventListener(
+      eventType,
+      (e) => {
+        const el = getEventElement(e.target);
+        if (el) rewriteSpAnchorHref(el);
+      },
+      true
+    );
+  });
+
   document.addEventListener('click', (e) => {
     if (!isMobileActive()) return;
     const el = getEventElement(e.target);
@@ -4530,6 +4680,33 @@
       e.stopPropagation();
     }
   }, true);
+
+  function rewriteSpAnchorHref(el) {
+    if (!el || typeof el.closest !== 'function') return;
+    const anchor = el.closest('a[href]');
+    if (!anchor) return;
+    const rawHref = anchor.getAttribute('href');
+    if (!rawHref || !/sp\.nicovideo\.jp/i.test(rawHref)) return;
+    const cookieReady = ensureUsePcCookie();
+    const pcUrl = buildPcUrlFromSp(anchor.href || rawHref, {
+      forceRedirectedParam: !cookieReady,
+      stripRedirectedParam: cookieReady
+    });
+    if (pcUrl && pcUrl !== rawHref) {
+      anchor.setAttribute('href', pcUrl);
+    }
+  }
+
+  ['pointerdown', 'click', 'contextmenu'].forEach((eventType) => {
+    document.addEventListener(
+      eventType,
+      (e) => {
+        const el = getEventElement(e.target);
+        if (el) rewriteSpAnchorHref(el);
+      },
+      true
+    );
+  });
 
   document.addEventListener('click', (e) => {
     if (isProgrammaticSeekClick || !isMobileActive()) return;
