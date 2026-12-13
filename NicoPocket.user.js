@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.3.4
+// @version      0.3.5
 // @description  スマホ版ニコニコ動画からPC版へ自動移行し、PC版（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
@@ -178,13 +178,13 @@
       '[data-styling-name="fullscreen-target"] .PlayerPresenter',
       '.PlayerPresenter'
     ],
-    PLAYER_CONTEXT_TRIGGER: [
-      '[data-styling-name="fullscreen-target"] [data-part="context-trigger"]',
-      '.PlayerPresenter [data-part="context-trigger"]'
-    ],
     FLOATING_BAR: [
       '[data-styling-area="floating"]',
       '[data-styling-name="fullscreen-target"] div:has(> div button[aria-label*="全画面"]):not(:has(video))'
+    ],
+    FLOATING_CONTROL_ROW: [
+      '[data-styling-area="floating"] > div > div:last-child:has(button)',
+      '[data-styling-area="floating"] > div > div:last-child'
     ],
     SEEK_INTERACTIVE: [
       '[data-styling-area="floating"] [data-interactive="true"]',
@@ -1471,21 +1471,8 @@
     html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child {
       border-radius: 0 !important;
       width: 100% !important;
-      touch-action: pan-y !important;
+      touch-action: manipulation !important;
       -webkit-tap-highlight-color: transparent !important;
-      -webkit-touch-callout: none !important;
-      user-select: none !important;
-      -webkit-user-select: none !important;
-    }
-
-    html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], [data-name="stage"] *, video, canvas),
-    [data-styling-name="fullscreen-target"]:fullscreen .PlayerPresenter > div:first-child,
-    [data-styling-name="fullscreen-target"]:fullscreen .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], [data-name="stage"] *, video, canvas) {
-      -webkit-tap-highlight-color: transparent !important;
-      -webkit-touch-callout: none !important;
-      user-select: none !important;
-      -webkit-user-select: none !important;
-      -webkit-user-drag: none !important;
     }
 
     html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] [data-name="inner"],
@@ -1547,34 +1534,6 @@
       white-space: nowrap !important;
     }
 
-    /* 長押し倍速時の視覚フィードバック（上部中央ピル） */
-    .nm-speed-feedback {
-      position: absolute !important;
-      top: 10px !important;
-      left: 50% !important;
-      transform: translateX(-50%) !important;
-      z-index: 21 !important;
-      pointer-events: none !important;
-      user-select: none !important;
-      -webkit-user-select: none !important;
-      padding: 5px 12px !important;
-      border-radius: 999px !important;
-      background: rgba(0, 0, 0, 0.72) !important;
-      color: #fff !important;
-      font-size: 12px !important;
-      font-weight: 700 !important;
-      line-height: 1.2 !important;
-      letter-spacing: 0.02em !important;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7) !important;
-      white-space: nowrap !important;
-      opacity: 0 !important;
-      transition: opacity 0.14s ease !important;
-    }
-
-    .nm-speed-feedback[data-nm-speed-active="true"] {
-      opacity: 1 !important;
-    }
-
     html[data-nm-page="watch"] [data-styling-area="floating"] {
       transition: opacity 0.18s ease !important;
       z-index: 15 !important;
@@ -1629,19 +1588,28 @@
       display: flex !important;
       align-items: center !important;
       justify-content: space-between !important;
-      gap: 4px !important;
+      gap: 2px !important;
       height: 32px !important;
       margin-top: 8px !important;
     }
 
-    html[data-nm-page="watch"] [data-styling-area="floating"] > div > div:last-child > div:has([aria-label="10 秒戻る"]) {
+    html[data-nm-page="watch"] [data-styling-area="floating"] > div > div:last-child > div:has([aria-label*="秒戻る"]) {
       position: static !important;
       transform: none !important;
       left: auto !important;
       display: flex !important;
       align-items: center !important;
-      gap: 4px !important;
+      gap: 2px !important;
       height: 100% !important;
+      order: 2 !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] > div > div:last-child > div:has([aria-label*="秒戻る"]) ~ :not(.nm-repeat-btn) {
+      order: 3 !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] > div > div:last-child > button.nm-repeat-btn {
+      order: 1 !important;
     }
 
     html[data-nm-page="watch"] [data-styling-area="floating"] > div > div:last-child > div:empty {
@@ -1649,8 +1617,8 @@
     }
 
     html[data-nm-page="watch"] [data-styling-area="floating"] button {
-      width: 30px !important;
-      min-width: 30px !important;
+      width: clamp(26px, 7.7vw, 30px) !important;
+      min-width: clamp(26px, 7.7vw, 30px) !important;
       height: 30px !important;
       padding: 0 !important;
       display: inline-flex !important;
@@ -1663,6 +1631,46 @@
       width: 18px !important;
       height: 18px !important;
       padding: 0 !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] button.nm-repeat-btn {
+      position: relative !important;
+      background: transparent !important;
+      border: none !important;
+      border-radius: 6px !important;
+      cursor: pointer !important;
+      color: #ccc !important;
+      outline: none !important;
+      -webkit-tap-highlight-color: transparent !important;
+      transition: background-color 0.14s ease, color 0.14s ease !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] button.nm-repeat-btn:focus-visible {
+      outline: 2px solid #38a5ff !important;
+      outline-offset: -2px !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] button.nm-repeat-btn svg {
+      fill: currentColor !important;
+      display: block !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] button.nm-repeat-btn[data-nm-repeat-active="true"] {
+      color: #38a5ff !important;
+      background: rgba(56, 165, 255, 0.18) !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] button.nm-repeat-btn[data-nm-repeat-active="true"]::after {
+      content: "" !important;
+      position: absolute !important;
+      left: 50% !important;
+      bottom: 2px !important;
+      width: 4px !important;
+      height: 4px !important;
+      border-radius: 999px !important;
+      background: #38a5ff !important;
+      transform: translateX(-50%) !important;
+      pointer-events: none !important;
     }
 
     html[data-nm-page="watch"] [data-styling-area="floating"] span {
@@ -1702,12 +1710,6 @@
       min-height: 0 !important;
       border-radius: 0 !important;
       background: #000 !important;
-      touch-action: none !important;
-    }
-
-    html[data-nm-fullscreen="true"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], video, [data-name="storyboard-content"]),
-    [data-styling-name="fullscreen-target"]:fullscreen .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], video, [data-name="storyboard-content"]) {
-      touch-action: none !important;
     }
 
     html[data-nm-fullscreen="true"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child > div:first-child,
@@ -3780,9 +3782,13 @@
   /* =========================================
      15. SPA遷移監視・全画面監視・コメントリスト拡張同期・設定パネル・いいね制御・自己診断
      ========================================= */
+  let syncWatchRepeatHook = null;
+  let removeWatchRepeatHook = null;
+
   function syncFullscreenState() {
     if (!isMobileActive()) {
       document.documentElement.removeAttribute('data-nm-fullscreen');
+      if (removeWatchRepeatHook) removeWatchRepeatHook();
       return;
     }
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
@@ -3791,6 +3797,7 @@
     } else {
       document.documentElement.removeAttribute('data-nm-fullscreen');
     }
+    if (syncWatchRepeatHook) syncWatchRepeatHook();
   }
 
   document.addEventListener('fullscreenchange', syncFullscreenState);
@@ -4258,9 +4265,13 @@
       fixFloatingPanels();
       setupLikeThanksPopovers();
       suppressLikeToasts();
-    } else if (page === 'shorts') {
-      setupLikeThanksPopovers();
-      suppressLikeToasts();
+      if (syncWatchRepeatHook) syncWatchRepeatHook();
+    } else {
+      if (removeWatchRepeatHook) removeWatchRepeatHook();
+      if (page === 'shorts') {
+        setupLikeThanksPopovers();
+        suppressLikeToasts();
+      }
     }
     clampPopovers();
   }
@@ -4510,6 +4521,11 @@
     } else {
       lastWatchGesturePath = location.pathname;
     }
+    if (getPageType() === 'watch') {
+      if (syncWatchRepeatHook) syncWatchRepeatHook();
+    } else if (removeWatchRepeatHook) {
+      removeWatchRepeatHook();
+    }
   };
   syncMainObserver();
   scheduleSelectorDiagnostics(true);
@@ -4579,13 +4595,13 @@
   }, true);
 
   /* =========================================
-     16. 動画タップ・長押し・シークバー操作の制御
+     16. 動画タップ・シークバー操作・リピート再生の制御
      ・中央40% タップ             → 再生／一時停止（そのまま）
      ・左30% / 右30% 1回タップ     → 再生を止めずにシークバー表示オン／オフ
      ・右30% 連続2回タップ         → +10秒スキップ（3回:+20秒、4回:+30秒…）
      ・左30% 連続2回タップ         → -10秒戻す（3回:-20秒、4回:-30秒…）
-     ・再生中に長押し              → 公式速度操作経由で一時倍速（プレミアム最大2.0x / 一般最大1.25x）、離すと元の速度に復帰
      ・シークバー タップ／ドラッグ  → 拡張判定領域でタッチを公式マウスハンドラへ橋渡しして即時ジャンプ＆スクラブ
+     ・リピート再生ボタン          → 公式ショートカット(R)／状態ストレージと双方向同期してトグル
      ========================================= */
   const HIDE_DELAY_MS = 3500;
   const SIDE_ZONE_RATIO = 0.3;
@@ -4594,11 +4610,6 @@
   const SEEK_STEP_SEC = 10;
   const SEEK_DRAG_MARGIN_PX = 3;
   const GHOST_SEEK_MOUSE_SUPPRESS_MS = 500;
-  const LONG_PRESS_DELAY_MS = 380;
-  const LONG_PRESS_MOVE_TOLERANCE_PX = 12;
-  const LONG_PRESS_TARGET_RATE = 2;
-  const LONG_PRESS_MAX_STEPS = 8;
-  const LONG_PRESS_CLICK_SUPPRESS_MS = 450;
 
   let hideTimer = null;
   let singleTapTimer = null;
@@ -4611,18 +4622,6 @@
   let seekScrubState = null;
   let isProgrammaticSeekEvent = false;
   let suppressGhostSeekMouseUntil = 0;
-
-  let longPressTimer = null;
-  let longPressActive = false;
-  let longPressPointerId = null;
-  let longPressTouchId = null;
-  let longPressStartX = 0;
-  let longPressStartY = 0;
-  let longPressPlayerArea = null;
-  let longPressBaseRate = 1;
-  let longPressStepsApplied = 0;
-  let suppressPostLongPressClickUntil = 0;
-  let isSyntheticContextCancel = false;
 
   function getFloatingBar() {
     return queryFirst(SEL.FLOATING_BAR);
@@ -4650,7 +4649,10 @@
 
   function showControls() {
     const bar = getFloatingBar();
-    if (bar) bar.setAttribute('data-nm-visible', 'true');
+    if (bar) {
+      bar.setAttribute('data-nm-visible', 'true');
+      ensureRepeatButton();
+    }
     scheduleHide();
   }
 
@@ -4760,179 +4762,192 @@
     suppressGhostSeekMouseUntil = Date.now() + GHOST_SEEK_MOUSE_SUPPRESS_MS;
   }
 
-  function formatSpeedLabel(rate) {
-    return Number.isInteger(rate) ? rate.toFixed(1) : String(Math.round(rate * 100) / 100);
-  }
+  const OFFICIAL_REPEAT_STORAGE_KEY = '@nvweb-packages/video-renderer';
+  const REPEAT_ICON_SVG =
+    '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>';
 
-  function ensureSpeedFeedback(playerArea) {
-    let el = playerArea.querySelector('.nm-speed-feedback');
-    if (!el) {
-      el = document.createElement('div');
-      el.className = 'nm-speed-feedback';
-      playerArea.appendChild(el);
-    }
-    return el;
-  }
+  let repeatStorageReadable = true;
+  let fallbackRepeatEnabled = false;
+  let isProgrammaticRepeatKey = false;
+  let repeatSyncTimer = null;
 
-  function showSpeedFeedback(playerArea, rate) {
-    if (!playerArea || !playerArea.isConnected) return;
-    const el = ensureSpeedFeedback(playerArea);
-    el.textContent = `▶▶ ${formatSpeedLabel(rate)}x`;
-    el.setAttribute('data-nm-speed-active', 'true');
-  }
-
-  function hideSpeedFeedback() {
-    document.querySelectorAll('.nm-speed-feedback[data-nm-speed-active="true"]').forEach((el) => {
-      el.removeAttribute('data-nm-speed-active');
-    });
-  }
-
-  function dispatchOfficialRateStep(direction) {
-    const target = queryFirst(SEL.PLAYER_PRESENTER) || queryFirst(SEL.PLAYER_TAP_AREA);
-    if (!target) return;
-    const isUp = direction > 0;
-    const keyCode = isUp ? 190 : 188;
-    target.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: isUp ? '>' : '<',
-        code: isUp ? 'Period' : 'Comma',
-        shiftKey: true,
-        keyCode,
-        which: keyCode,
-        bubbles: true,
-        cancelable: true
-      })
-    );
-  }
-
-  function cancelZagContextMenu(pointerId) {
-    const ctxTrigger = queryFirst(SEL.PLAYER_CONTEXT_TRIGGER);
-    if (!ctxTrigger) return;
-    isSyntheticContextCancel = true;
+  function readOfficialRepeatState() {
     try {
-      ctxTrigger.dispatchEvent(
-        new PointerEvent('pointercancel', {
+      const raw = window.localStorage.getItem(OFFICIAL_REPEAT_STORAGE_KEY);
+      repeatStorageReadable = true;
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.data && parsed.data.loop && parsed.data.loop.data);
+    } catch {
+      repeatStorageReadable = false;
+      const video = getVideo();
+      return video ? Boolean(video.loop) : fallbackRepeatEnabled;
+    }
+  }
+
+  function applyRepeatButtonState(btn, enabled) {
+    if (!btn) return;
+    const nextActive = enabled ? 'true' : 'false';
+    const nextLabel = enabled ? 'リピート再生をオフにする' : 'リピート再生をオンにする';
+    if (btn.getAttribute('data-nm-repeat-active') !== nextActive) {
+      btn.setAttribute('data-nm-repeat-active', nextActive);
+    }
+    if (btn.getAttribute('aria-pressed') !== nextActive) {
+      btn.setAttribute('aria-pressed', nextActive);
+    }
+    if (btn.getAttribute('aria-label') !== nextLabel) {
+      btn.setAttribute('aria-label', nextLabel);
+    }
+  }
+
+  function removeRepeatButton() {
+    clearTimeout(repeatSyncTimer);
+    repeatSyncTimer = null;
+    document.querySelectorAll('.nm-repeat-btn').forEach((el) => el.remove());
+  }
+
+  function syncRepeatButtonState(forcedState) {
+    if (!isMobileActive() || getPageType() !== 'watch') {
+      removeRepeatButton();
+      return;
+    }
+    const btn = document.querySelector('.nm-repeat-btn');
+    if (!btn) return;
+    const enabled = typeof forcedState === 'boolean' ? forcedState : readOfficialRepeatState();
+    applyRepeatButtonState(btn, enabled);
+  }
+
+  function scheduleRepeatButtonSync(delayMs = 50) {
+    clearTimeout(repeatSyncTimer);
+    repeatSyncTimer = setTimeout(() => {
+      repeatSyncTimer = null;
+      ensureRepeatButton();
+    }, delayMs);
+  }
+
+  function dispatchOfficialRepeatToggle() {
+    const target = queryFirst(SEL.PLAYER_PRESENTER) || queryFirst(SEL.PLAYER_TAP_AREA);
+    if (!target) return false;
+    isProgrammaticRepeatKey = true;
+    try {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'r',
+          code: 'KeyR',
+          keyCode: 82,
+          which: 82,
           bubbles: true,
-          cancelable: true,
-          pointerId: pointerId || 1,
-          pointerType: 'touch'
+          cancelable: true
         })
       );
     } finally {
-      isSyntheticContextCancel = false;
+      isProgrammaticRepeatKey = false;
     }
-  }
-
-  function resolveWatchPlayerSurface(el) {
-    if (!el) return null;
-    if (closestFirst(el, SEL.FLOATING_BAR) || el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) {
-      return null;
-    }
-    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
-    if (playerArea) return playerArea;
-    const ctxTrigger = closestFirst(el, SEL.PLAYER_CONTEXT_TRIGGER);
-    if (ctxTrigger) {
-      return closestFirst(ctxTrigger, SEL.PLAYER_TAP_AREA) || ctxTrigger;
-    }
-    return null;
-  }
-
-  function findTouchById(touchList, touchId) {
-    if (!touchList || touchId === null) return null;
-    for (let i = 0; i < touchList.length; i++) {
-      if (touchList[i].identifier === touchId) return touchList[i];
-    }
-    return null;
-  }
-
-  function startLongPressWatch(playerArea, clientX, clientY, pointerId, touchId) {
-    const video = getVideo();
-    if (!video || video.paused || video.ended) return false;
-
-    longPressPointerId = pointerId;
-    longPressTouchId = touchId;
-    longPressStartX = clientX;
-    longPressStartY = clientY;
-    longPressPlayerArea = playerArea;
-    clearTimeout(longPressTimer);
-    longPressTimer = setTimeout(activateLongPressSpeed, LONG_PRESS_DELAY_MS);
     return true;
   }
 
-  function activateLongPressSpeed() {
-    longPressTimer = null;
+  function toggleOfficialRepeat() {
+    const before = readOfficialRepeatState();
+    dispatchOfficialRepeatToggle();
+
+    if (!repeatStorageReadable) {
+      fallbackRepeatEnabled = !before;
+      const video = getVideo();
+      if (video) {
+        video.loop = fallbackRepeatEnabled;
+      }
+      syncRepeatButtonState(fallbackRepeatEnabled);
+      return;
+    }
+
+    syncRepeatButtonState(readOfficialRepeatState());
+    scheduleRepeatButtonSync(60);
+  }
+
+  function ensureRepeatButton() {
     if (!isMobileActive() || getPageType() !== 'watch') {
-      endLongPressSpeed(false);
-      return;
+      removeRepeatButton();
+      return null;
     }
-    if (!longPressPlayerArea || !longPressPlayerArea.isConnected) {
-      endLongPressSpeed(false);
-      return;
-    }
-    const video = getVideo();
-    if (!video || video.paused || video.ended) {
-      endLongPressSpeed(false);
-      return;
+    const bar = getFloatingBar();
+    if (!bar) return null;
+    const row = queryFirst(SEL.FLOATING_CONTROL_ROW, bar);
+    if (!row) return null;
+
+    let btn = row.querySelector('.nm-repeat-btn');
+    document.querySelectorAll('.nm-repeat-btn').forEach((el) => {
+      if (el !== btn) el.remove();
+    });
+
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nm-repeat-btn';
+      btn.setAttribute('title', 'リピート再生');
+      btn.innerHTML = REPEAT_ICON_SVG;
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleOfficialRepeat();
+        showControls();
+      });
+      row.appendChild(btn);
     }
 
-    longPressActive = true;
-    longPressBaseRate = Number.isFinite(video.playbackRate) ? video.playbackRate : 1;
-    longPressStepsApplied = 0;
-
-    cancelPendingSingleTap();
-    resetSeekChain();
-    cancelZagContextMenu(longPressPointerId);
-
-    for (let i = 0; i < LONG_PRESS_MAX_STEPS && video.playbackRate < LONG_PRESS_TARGET_RATE - 0.001; i++) {
-      const prev = video.playbackRate;
-      dispatchOfficialRateStep(1);
-      const next = video.playbackRate;
-      if (next <= prev + 0.001) break;
-      longPressStepsApplied++;
-    }
-
-    showSpeedFeedback(longPressPlayerArea, video.playbackRate);
+    applyRepeatButtonState(btn, readOfficialRepeatState());
+    return btn;
   }
 
-  function endLongPressSpeed(suppressClick) {
-    clearTimeout(longPressTimer);
-    longPressTimer = null;
+  syncWatchRepeatHook = ensureRepeatButton;
+  removeWatchRepeatHook = removeRepeatButton;
 
-    if (longPressActive) {
-      if (longPressStepsApplied > 0) {
-        const video = getVideo();
-        for (
-          let i = 0;
-          i < LONG_PRESS_MAX_STEPS && video && video.playbackRate > longPressBaseRate + 0.001;
-          i++
-        ) {
-          const prev = video.playbackRate;
-          dispatchOfficialRateStep(-1);
-          if (video.playbackRate >= prev - 0.001) break;
+  document.addEventListener(
+    'loadedmetadata',
+    (e) => {
+      if (isMobileActive() && getPageType() === 'watch' && e.target && e.target.tagName === 'VIDEO') {
+        ensureRepeatButton();
+      }
+    },
+    true
+  );
+
+  ['click', 'change'].forEach((eventType) => {
+    document.addEventListener(
+      eventType,
+      (e) => {
+        if (!isMobileActive() || getPageType() !== 'watch') return;
+        const el = getEventElement(e.target);
+        if (el && el.closest('[data-nvpc-scope="watch-floating-panel"]')) {
+          scheduleRepeatButtonSync(50);
         }
-      }
-      hideSpeedFeedback();
-      if (suppressClick) {
-        suppressPostLongPressClickUntil = Date.now() + LONG_PRESS_CLICK_SUPPRESS_MS;
-      }
-    }
+      },
+      true
+    );
+  });
 
-    longPressActive = false;
-    longPressPointerId = null;
-    longPressTouchId = null;
-    longPressStartX = 0;
-    longPressStartY = 0;
-    longPressPlayerArea = null;
-    longPressBaseRate = 1;
-    longPressStepsApplied = 0;
-  }
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (isProgrammaticRepeatKey || !isMobileActive() || getPageType() !== 'watch') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== 'r' && e.key !== 'R') return;
+      scheduleRepeatButtonSync(50);
+    },
+    false
+  );
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === OFFICIAL_REPEAT_STORAGE_KEY && isMobileActive() && getPageType() === 'watch') {
+      syncRepeatButtonState();
+    }
+  });
+
+  ensureRepeatButton();
 
   function resetAllWatchGestures() {
     cancelPendingSingleTap();
     resetSeekChain();
-    endLongPressSpeed(false);
     finishSeekScrub(false);
-    suppressPostLongPressClickUntil = 0;
     suppressGhostSeekMouseUntil = 0;
   }
 
@@ -5015,79 +5030,9 @@
       if (resolveSeekInteractive(el, getFloatingBar())) {
         // タッチ操作でのスクロールや遅延互換 click/mousedown を抑止し、ポインター橋渡し側だけで制御する
         e.preventDefault();
-        return;
-      }
-      if (e.touches && e.touches.length > 1) {
-        if (longPressTimer !== null || longPressActive) {
-          endLongPressSpeed(longPressActive);
-        }
-        return;
-      }
-      const playerArea = resolveWatchPlayerSurface(el);
-      if (!playerArea) return;
-      const touch = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
-      if (!touch) return;
-      if (longPressTimer !== null || longPressActive) {
-        if (longPressTouchId === null) {
-          longPressTouchId = touch.identifier;
-        }
-        return;
-      }
-      if (longPressPointerId === null) {
-        startLongPressWatch(playerArea, touch.clientX, touch.clientY, null, touch.identifier);
       }
     },
     { capture: true, passive: false }
-  );
-
-  document.addEventListener(
-    'touchmove',
-    (e) => {
-      if (longPressTouchId === null) return;
-      const touch =
-        findTouchById(e.touches, longPressTouchId) || findTouchById(e.changedTouches, longPressTouchId);
-      if (!touch) return;
-      if (longPressActive) {
-        if (e.cancelable) e.preventDefault();
-      } else if (
-        longPressTimer !== null &&
-        Math.hypot(touch.clientX - longPressStartX, touch.clientY - longPressStartY) > LONG_PRESS_MOVE_TOLERANCE_PX
-      ) {
-        endLongPressSpeed(false);
-      }
-    },
-    { capture: true, passive: false }
-  );
-
-  document.addEventListener(
-    'touchend',
-    (e) => {
-      if (longPressTouchId === null) return;
-      const matched =
-        (e.touches && e.touches.length === 0) || Boolean(findTouchById(e.changedTouches, longPressTouchId));
-      if (!matched) return;
-      if (longPressActive) {
-        if (e.cancelable) e.preventDefault();
-        e.stopPropagation();
-        endLongPressSpeed(true);
-      } else {
-        endLongPressSpeed(false);
-      }
-    },
-    { capture: true, passive: false }
-  );
-
-  document.addEventListener(
-    'touchcancel',
-    (e) => {
-      if (longPressTouchId === null) return;
-      const matched =
-        (e.touches && e.touches.length === 0) || Boolean(findTouchById(e.changedTouches, longPressTouchId));
-      if (matched) {
-        endLongPressSpeed(longPressActive);
-      }
-    },
-    { capture: true, passive: true }
   );
 
   document.addEventListener('pointerdown', (e) => {
@@ -5107,7 +5052,6 @@
         if (seekEl) {
           cancelPendingSingleTap();
           resetSeekChain();
-          endLongPressSpeed(false);
           if (seekScrubState) finishSeekScrub(false);
 
           e.preventDefault();
@@ -5141,40 +5085,7 @@
         }
       }
       showControls();
-      return;
     }
-
-    if (getPageType() !== 'watch') return;
-
-    const playerArea = resolveWatchPlayerSurface(el);
-    if (playerArea && e.pointerType !== 'mouse') {
-      // Zag.js の context-trigger へタッチ pointerdown を渡さず、700ms 長押しメニューの起動を防ぐ
-      e.stopPropagation();
-    }
-
-    if (
-      longPressTouchId !== null &&
-      longPressPointerId === null &&
-      !longPressActive &&
-      e.pointerType === 'touch' &&
-      e.isPrimary !== false
-    ) {
-      longPressPointerId = e.pointerId;
-      return;
-    }
-
-    // マルチタッチ時は長押し倍速タイマーを解除する
-    if ((longPressTimer !== null || longPressActive) && longPressPointerId !== null && e.pointerId !== longPressPointerId) {
-      endLongPressSpeed(longPressActive);
-      return;
-    }
-
-    if (longPressActive || !playerArea) return;
-    if (e.isPrimary === false) return;
-    if (typeof e.button === 'number' && e.button !== 0) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-
-    startLongPressWatch(playerArea, e.clientX, e.clientY, e.pointerId, null);
   }, true);
 
   document.addEventListener('pointermove', (e) => {
@@ -5186,13 +5097,6 @@
         seekScrubState.dragged = true;
       }
       dispatchSeekMouseEvent(document, 'mousemove', e.clientX, seekScrubState.midY, 1);
-      return;
-    }
-
-    if (longPressTimer !== null && !longPressActive && e.pointerId === longPressPointerId) {
-      if (Math.hypot(e.clientX - longPressStartX, e.clientY - longPressStartY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
-        endLongPressSpeed(false);
-      }
     }
   }, true);
 
@@ -5201,33 +5105,12 @@
       e.preventDefault();
       e.stopPropagation();
       finishSeekScrub(true, e.clientX);
-      return;
-    }
-
-    if (longPressPointerId !== null && e.pointerId === longPressPointerId) {
-      if (longPressActive) {
-        e.preventDefault();
-        e.stopPropagation();
-        endLongPressSpeed(true);
-      } else {
-        endLongPressSpeed(false);
-      }
     }
   }, true);
 
   document.addEventListener('pointercancel', (e) => {
-    if (isSyntheticContextCancel) return;
     if (seekScrubState && e.pointerId === seekScrubState.pointerId) {
       finishSeekScrub(false, seekScrubState.lastX);
-      return;
-    }
-    if (longPressPointerId !== null && e.pointerId === longPressPointerId) {
-      if (longPressTouchId !== null) {
-        // 長押し等でブラウザが pointercancel を先に出しても、指が画面に触れている間は touchend / touchcancel 側で終端する
-        longPressPointerId = null;
-        return;
-      }
-      endLongPressSpeed(longPressActive);
     }
   }, true);
 
@@ -5235,54 +5118,12 @@
     'contextmenu',
     (e) => {
       if (!isMobileActive() || getPageType() !== 'watch') return;
-      const el = getEventElement(e.target);
-      const onPlayerSurface = el ? Boolean(resolveWatchPlayerSurface(el)) : false;
-      const duringActiveGesture =
-        Boolean(seekScrubState) ||
-        longPressActive ||
-        longPressTimer !== null ||
-        Date.now() < suppressPostLongPressClickUntil;
-      if (
-        onPlayerSurface ||
-        (duringActiveGesture && (!el || (!closestFirst(el, SEL.FLOATING_BAR) && !el.closest(SEL.PLAYER_INTERACTIVE_IGNORE))))
-      ) {
+      if (seekScrubState) {
         e.preventDefault();
         e.stopPropagation();
       }
     },
     true
-  );
-
-  ['selectstart', 'dragstart'].forEach((eventType) => {
-    document.addEventListener(
-      eventType,
-      (e) => {
-        if (!isMobileActive() || getPageType() !== 'watch') return;
-        const el = getEventElement(e.target);
-        if (el && (seekScrubState || resolveWatchPlayerSurface(el))) {
-          e.preventDefault();
-        }
-      },
-      true
-    );
-  });
-
-  window.addEventListener(
-    'scroll',
-    (e) => {
-      if (longPressTimer === null || longPressActive) return;
-      const t = e.target;
-      const affectsPlayer =
-        t === window ||
-        t === document ||
-        t === document.documentElement ||
-        t === document.body ||
-        (longPressPlayerArea && t && typeof t.contains === 'function' && t.contains(longPressPlayerArea));
-      if (affectsPlayer) {
-        endLongPressSpeed(false);
-      }
-    },
-    { capture: true, passive: true }
   );
 
   document.addEventListener('mousedown', (e) => {
@@ -5307,13 +5148,6 @@
     const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
     if (!playerArea) return;
     if (closestFirst(el, SEL.FLOATING_BAR) || el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) return;
-
-    if (longPressActive || Date.now() < suppressPostLongPressClickUntil) {
-      suppressPostLongPressClickUntil = 0;
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
 
     const rect = playerArea.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
@@ -5373,13 +5207,6 @@
       cancelPendingSingleTap();
       resetSeekChain();
       scheduleHide();
-      return;
-    }
-
-    if (longPressActive || Date.now() < suppressPostLongPressClickUntil) {
-      suppressPostLongPressClickUntil = 0;
-      e.preventDefault();
-      e.stopPropagation();
       return;
     }
 
@@ -5452,27 +5279,13 @@
     });
   }
 
-  ['pause', 'ended'].forEach((eventType) => {
-    document.addEventListener(
-      eventType,
-      (e) => {
-        if (longPressActive && e.target === getVideo()) {
-          endLongPressSpeed(false);
-        }
-      },
-      true
-    );
-  });
-
   window.addEventListener('blur', () => {
-    endLongPressSpeed(false);
     if (seekScrubState) finishSeekScrub(false);
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      endLongPressSpeed(false);
-      if (seekScrubState) finishSeekScrub(false);
+    if (document.hidden && seekScrubState) {
+      finishSeekScrub(false);
     }
   });
 
@@ -5481,6 +5294,7 @@
     if (!isMobileActive()) {
       clearMobileInlineOverrides();
       resetAllWatchGestures();
+      removeRepeatButton();
       hideControls();
       clearTimeout(savedScrollExpireTimer);
       savedCommonHeaderScroll = null;
