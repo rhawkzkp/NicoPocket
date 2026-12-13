@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.3.2
+// @version      0.3.3
 // @description  スマホ版ニコニコ動画からPC版へ自動移行し、PC版（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
@@ -174,9 +174,25 @@
       '[data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child',
       '.PlayerPresenter > div:first-child'
     ],
+    PLAYER_PRESENTER: [
+      '[data-styling-name="fullscreen-target"] .PlayerPresenter',
+      '.PlayerPresenter'
+    ],
+    PLAYER_CONTEXT_TRIGGER: [
+      '[data-styling-name="fullscreen-target"] [data-part="context-trigger"]',
+      '.PlayerPresenter [data-part="context-trigger"]'
+    ],
     FLOATING_BAR: [
       '[data-styling-area="floating"]',
       '[data-styling-name="fullscreen-target"] div:has(> div button[aria-label*="全画面"]):not(:has(video))'
+    ],
+    SEEK_INTERACTIVE: [
+      '[data-styling-area="floating"] [data-interactive="true"]',
+      '[data-styling-area="floating"] div:has(> [aria-label="video - currentTime"]) > [data-interactive="true"]'
+    ],
+    SEEK_TRACK_CONTAINER: [
+      '[data-styling-area="floating"] > div > div:first-child:has([data-interactive="true"])',
+      '[data-styling-area="floating"] div:has(> div [data-interactive="true"])'
     ],
     PLAYER_VIDEO: ['[data-styling-name="fullscreen-target"] video', '.PlayerPresenter video', 'main video'],
     SEEK_FORWARD_BTNS: [
@@ -1457,6 +1473,9 @@
       width: 100% !important;
       touch-action: manipulation !important;
       -webkit-tap-highlight-color: transparent !important;
+      -webkit-touch-callout: none !important;
+      user-select: none !important;
+      -webkit-user-select: none !important;
     }
 
     html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] [data-name="inner"],
@@ -1518,6 +1537,34 @@
       white-space: nowrap !important;
     }
 
+    /* 長押し倍速時の視覚フィードバック（上部中央ピル） */
+    .nm-speed-feedback {
+      position: absolute !important;
+      top: 10px !important;
+      left: 50% !important;
+      transform: translateX(-50%) !important;
+      z-index: 21 !important;
+      pointer-events: none !important;
+      user-select: none !important;
+      -webkit-user-select: none !important;
+      padding: 5px 12px !important;
+      border-radius: 999px !important;
+      background: rgba(0, 0, 0, 0.72) !important;
+      color: #fff !important;
+      font-size: 12px !important;
+      font-weight: 700 !important;
+      line-height: 1.2 !important;
+      letter-spacing: 0.02em !important;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7) !important;
+      white-space: nowrap !important;
+      opacity: 0 !important;
+      transition: opacity 0.14s ease !important;
+    }
+
+    .nm-speed-feedback[data-nm-speed-active="true"] {
+      opacity: 1 !important;
+    }
+
     html[data-nm-page="watch"] [data-styling-area="floating"] {
       transition: opacity 0.18s ease !important;
       z-index: 15 !important;
@@ -1538,9 +1585,29 @@
       max-height: none !important;
     }
 
+    html[data-nm-page="watch"] [data-styling-area="floating"] > div > div:first-child,
+    [data-styling-name="fullscreen-target"]:fullscreen [data-styling-area="floating"] > div > div:first-child {
+      touch-action: none !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"] [data-interactive="true"],
+    [data-styling-name="fullscreen-target"]:fullscreen [data-styling-area="floating"] [data-interactive="true"] {
+      top: -16px !important;
+      bottom: -8px !important;
+      z-index: 2 !important;
+      touch-action: none !important;
+    }
+
     html[data-nm-page="watch"] [data-styling-area="floating"] [aria-label="video - bufferedTime"],
     html[data-nm-page="watch"] [data-styling-area="floating"] [aria-label="video - currentTime"] {
       height: 4px !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-area="floating"][data-nm-scrubbing="true"] [aria-label="video - bufferedTime"],
+    html[data-nm-page="watch"] [data-styling-area="floating"][data-nm-scrubbing="true"] [aria-label="video - currentTime"],
+    [data-styling-name="fullscreen-target"]:fullscreen [data-styling-area="floating"][data-nm-scrubbing="true"] [aria-label="video - bufferedTime"],
+    [data-styling-name="fullscreen-target"]:fullscreen [data-styling-area="floating"][data-nm-scrubbing="true"] [aria-label="video - currentTime"] {
+      height: 6px !important;
     }
 
     html[data-nm-page="watch"] [data-styling-area="floating"] div:has(> [aria-label="volume"]),
@@ -4415,9 +4482,18 @@
     }, 3000);
   }
 
+  let lastWatchGesturePath = location.pathname;
+  let resetWatchGestureHook = null;
+
   syncMainObserverHook = () => {
     syncMainObserver();
     scheduleSelectorDiagnostics();
+    if (resetWatchGestureHook && (getPageType() !== 'watch' || location.pathname !== lastWatchGesturePath)) {
+      lastWatchGesturePath = location.pathname;
+      resetWatchGestureHook();
+    } else {
+      lastWatchGesturePath = location.pathname;
+    }
   };
   syncMainObserver();
   scheduleSelectorDiagnostics(true);
@@ -4487,17 +4563,26 @@
   }, true);
 
   /* =========================================
-     16. 動画タップ挙動の制御（左右／中央ゾーン分割 ＋ 公式10秒ボタン経由の連続タップシーク）
+     16. 動画タップ・長押し・シークバー操作の制御
      ・中央40% タップ             → 再生／一時停止（そのまま）
      ・左30% / 右30% 1回タップ     → 再生を止めずにシークバー表示オン／オフ
      ・右30% 連続2回タップ         → +10秒スキップ（3回:+20秒、4回:+30秒…）
      ・左30% 連続2回タップ         → -10秒戻す（3回:-20秒、4回:-30秒…）
+     ・再生中に長押し              → 公式速度操作経由で一時倍速（プレミアム最大2.0x / 一般最大1.25x）、離すと元の速度に復帰
+     ・シークバー タップ／ドラッグ  → 拡張判定領域でタッチを公式マウスハンドラへ橋渡しして即時ジャンプ＆スクラブ
      ========================================= */
   const HIDE_DELAY_MS = 3500;
   const SIDE_ZONE_RATIO = 0.3;
   const DOUBLE_TAP_WINDOW_MS = 260;
   const SEEK_CHAIN_WINDOW_MS = 650;
   const SEEK_STEP_SEC = 10;
+  const SEEK_DRAG_MARGIN_PX = 3;
+  const GHOST_SEEK_MOUSE_SUPPRESS_MS = 500;
+  const LONG_PRESS_DELAY_MS = 380;
+  const LONG_PRESS_MOVE_TOLERANCE_PX = 12;
+  const LONG_PRESS_TARGET_RATE = 2;
+  const LONG_PRESS_MAX_STEPS = 8;
+  const LONG_PRESS_CLICK_SUPPRESS_MS = 450;
 
   let hideTimer = null;
   let singleTapTimer = null;
@@ -4506,6 +4591,21 @@
   let seekChainTotal = 0;
   let seekChainTimer = null;
   let isProgrammaticSeekClick = false;
+
+  let seekScrubState = null;
+  let isProgrammaticSeekEvent = false;
+  let suppressGhostSeekMouseUntil = 0;
+
+  let longPressTimer = null;
+  let longPressActive = false;
+  let longPressPointerId = null;
+  let longPressStartX = 0;
+  let longPressStartY = 0;
+  let longPressPlayerArea = null;
+  let longPressBaseRate = 1;
+  let longPressStepsApplied = 0;
+  let suppressPostLongPressClickUntil = 0;
+  let isSyntheticContextCancel = false;
 
   function getFloatingBar() {
     return queryFirst(SEL.FLOATING_BAR);
@@ -4582,6 +4682,208 @@
     pendingSide = null;
   }
 
+  function resolveSeekInteractive(el, bar) {
+    if (!el || !bar || bar.getAttribute('data-nm-visible') !== 'true') return null;
+    if (el.closest('button, a[href], input, select, textarea, [role="button"]')) return null;
+    const direct = closestFirst(el, SEL.SEEK_INTERACTIVE);
+    if (direct && bar.contains(direct)) return direct;
+    const track = closestFirst(el, SEL.SEEK_TRACK_CONTAINER);
+    if (track && bar.contains(track)) {
+      return queryFirst(SEL.SEEK_INTERACTIVE, bar);
+    }
+    return null;
+  }
+
+  function dispatchSeekMouseEvent(target, type, clientX, clientY, buttons) {
+    if (!target || typeof target.dispatchEvent !== 'function') return;
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      buttons,
+      clientX,
+      clientY
+    };
+    const realView = document.defaultView || (typeof unsafeWindow !== 'undefined' ? unsafeWindow : null);
+    let ev;
+    try {
+      ev = new MouseEvent(type, realView ? { ...init, view: realView } : init);
+    } catch {
+      ev = new MouseEvent(type, init);
+    }
+    isProgrammaticSeekEvent = true;
+    try {
+      target.dispatchEvent(ev);
+    } finally {
+      isProgrammaticSeekEvent = false;
+    }
+  }
+
+  function finishSeekScrub(commitClickIfNotDragged, finalClientX) {
+    if (!seekScrubState) return;
+    const state = seekScrubState;
+    seekScrubState = null;
+
+    state.bar.removeAttribute('data-nm-scrubbing');
+    try {
+      if (typeof state.seekEl.releasePointerCapture === 'function') {
+        state.seekEl.releasePointerCapture(state.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    scheduleHide();
+
+    const x = Number.isFinite(finalClientX) ? finalClientX : state.lastX;
+    // 公式シークバー(iP)が document に張った mousemove/mouseup リスナーを確実に終了・解放させる
+    dispatchSeekMouseEvent(document, 'mouseup', x, state.midY, 0);
+    if (commitClickIfNotDragged && !state.dragged) {
+      dispatchSeekMouseEvent(state.seekEl, 'click', x, state.midY, 0);
+    }
+    suppressGhostSeekMouseUntil = Date.now() + GHOST_SEEK_MOUSE_SUPPRESS_MS;
+  }
+
+  function formatSpeedLabel(rate) {
+    return Number.isInteger(rate) ? rate.toFixed(1) : String(Math.round(rate * 100) / 100);
+  }
+
+  function ensureSpeedFeedback(playerArea) {
+    let el = playerArea.querySelector('.nm-speed-feedback');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'nm-speed-feedback';
+      playerArea.appendChild(el);
+    }
+    return el;
+  }
+
+  function showSpeedFeedback(playerArea, rate) {
+    if (!playerArea || !playerArea.isConnected) return;
+    const el = ensureSpeedFeedback(playerArea);
+    el.textContent = `▶▶ ${formatSpeedLabel(rate)}x`;
+    el.setAttribute('data-nm-speed-active', 'true');
+  }
+
+  function hideSpeedFeedback() {
+    document.querySelectorAll('.nm-speed-feedback[data-nm-speed-active="true"]').forEach((el) => {
+      el.removeAttribute('data-nm-speed-active');
+    });
+  }
+
+  function dispatchOfficialRateStep(direction) {
+    const target = queryFirst(SEL.PLAYER_PRESENTER) || queryFirst(SEL.PLAYER_TAP_AREA);
+    if (!target) return;
+    const isUp = direction > 0;
+    const keyCode = isUp ? 190 : 188;
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: isUp ? '>' : '<',
+        code: isUp ? 'Period' : 'Comma',
+        shiftKey: true,
+        keyCode,
+        which: keyCode,
+        bubbles: true,
+        cancelable: true
+      })
+    );
+  }
+
+  function cancelZagContextMenu(pointerId) {
+    const ctxTrigger = queryFirst(SEL.PLAYER_CONTEXT_TRIGGER);
+    if (!ctxTrigger) return;
+    isSyntheticContextCancel = true;
+    try {
+      ctxTrigger.dispatchEvent(
+        new PointerEvent('pointercancel', {
+          bubbles: true,
+          cancelable: true,
+          pointerId: pointerId || 1,
+          pointerType: 'touch'
+        })
+      );
+    } finally {
+      isSyntheticContextCancel = false;
+    }
+  }
+
+  function activateLongPressSpeed() {
+    longPressTimer = null;
+    if (!isMobileActive() || getPageType() !== 'watch') {
+      endLongPressSpeed(false);
+      return;
+    }
+    if (!longPressPlayerArea || !longPressPlayerArea.isConnected) {
+      endLongPressSpeed(false);
+      return;
+    }
+    const video = getVideo();
+    if (!video || video.paused || video.ended) {
+      endLongPressSpeed(false);
+      return;
+    }
+
+    longPressActive = true;
+    longPressBaseRate = Number.isFinite(video.playbackRate) ? video.playbackRate : 1;
+    longPressStepsApplied = 0;
+
+    cancelPendingSingleTap();
+    resetSeekChain();
+    cancelZagContextMenu(longPressPointerId);
+
+    for (let i = 0; i < LONG_PRESS_MAX_STEPS && video.playbackRate < LONG_PRESS_TARGET_RATE - 0.001; i++) {
+      const prev = video.playbackRate;
+      dispatchOfficialRateStep(1);
+      const next = video.playbackRate;
+      if (next <= prev + 0.001) break;
+      longPressStepsApplied++;
+    }
+
+    showSpeedFeedback(longPressPlayerArea, video.playbackRate);
+  }
+
+  function endLongPressSpeed(suppressClick) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+
+    if (longPressActive) {
+      if (longPressStepsApplied > 0) {
+        const video = getVideo();
+        for (
+          let i = 0;
+          i < LONG_PRESS_MAX_STEPS && video && video.playbackRate > longPressBaseRate + 0.001;
+          i++
+        ) {
+          const prev = video.playbackRate;
+          dispatchOfficialRateStep(-1);
+          if (video.playbackRate >= prev - 0.001) break;
+        }
+      }
+      hideSpeedFeedback();
+      if (suppressClick) {
+        suppressPostLongPressClickUntil = Date.now() + LONG_PRESS_CLICK_SUPPRESS_MS;
+      }
+    }
+
+    longPressActive = false;
+    longPressPointerId = null;
+    longPressStartX = 0;
+    longPressStartY = 0;
+    longPressPlayerArea = null;
+    longPressBaseRate = 1;
+    longPressStepsApplied = 0;
+  }
+
+  function resetAllWatchGestures() {
+    cancelPendingSingleTap();
+    resetSeekChain();
+    endLongPressSpeed(false);
+    finishSeekScrub(false);
+    suppressPostLongPressClickUntil = 0;
+    suppressGhostSeekMouseUntil = 0;
+  }
+
+  resetWatchGestureHook = resetAllWatchGestures;
+
   function seekByDelta(deltaSec) {
     // 公式の「10 秒送る／10 秒戻る」ボタン経由でシークを実行し、
     // シークバー・時間表示・コメント描画エンジンを完全に同期させる
@@ -4650,18 +4952,176 @@
     }, SEEK_CHAIN_WINDOW_MS);
   }
 
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!isMobileActive() || getPageType() !== 'watch') return;
+      const el = getEventElement(e.target);
+      if (!el) return;
+      if (resolveSeekInteractive(el, getFloatingBar())) {
+        // タッチ操作でのスクロールや遅延互換 click/mousedown を抑止し、ポインター橋渡し側だけで制御する
+        e.preventDefault();
+      }
+    },
+    { capture: true, passive: false }
+  );
+
   document.addEventListener('pointerdown', (e) => {
-    if (isProgrammaticSeekClick || !isMobileActive()) return;
+    if (isProgrammaticSeekClick || isProgrammaticSeekEvent || !isMobileActive()) return;
     const el = getEventElement(e.target);
     if (!el) return;
-    if (closestFirst(el, SEL.FLOATING_BAR)) {
+
+    const bar = getFloatingBar();
+    if (bar && closestFirst(el, SEL.FLOATING_BAR)) {
+      if (
+        getPageType() === 'watch' &&
+        e.pointerType !== 'mouse' &&
+        e.isPrimary !== false &&
+        (typeof e.button !== 'number' || e.button === 0)
+      ) {
+        const seekEl = resolveSeekInteractive(el, bar);
+        if (seekEl) {
+          cancelPendingSingleTap();
+          resetSeekChain();
+          endLongPressSpeed(false);
+          if (seekScrubState) finishSeekScrub(false);
+
+          e.preventDefault();
+          e.stopPropagation();
+
+          bar.setAttribute('data-nm-visible', 'true');
+          bar.setAttribute('data-nm-scrubbing', 'true');
+          clearTimeout(hideTimer);
+          hideTimer = null;
+
+          const rect = seekEl.getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          seekScrubState = {
+            pointerId: e.pointerId,
+            seekEl,
+            bar,
+            startX: e.clientX,
+            lastX: e.clientX,
+            midY,
+            dragged: false
+          };
+          try {
+            if (typeof seekEl.setPointerCapture === 'function') {
+              seekEl.setPointerCapture(e.pointerId);
+            }
+          } catch {
+            // ignore
+          }
+          dispatchSeekMouseEvent(seekEl, 'mousedown', e.clientX, midY, 1);
+          return;
+        }
+      }
       showControls();
+      return;
+    }
+
+    if (getPageType() !== 'watch') return;
+
+    // マルチタッチ時は長押し倍速タイマーを解除する
+    if (longPressTimer !== null && e.pointerId !== longPressPointerId) {
+      endLongPressSpeed(false);
+      return;
+    }
+
+    if (longPressActive) return;
+    if (e.isPrimary === false) return;
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+
+    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
+    if (!playerArea) return;
+    if (el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) return;
+
+    const video = getVideo();
+    if (!video || video.paused || video.ended) return;
+
+    longPressPointerId = e.pointerId;
+    longPressStartX = e.clientX;
+    longPressStartY = e.clientY;
+    longPressPlayerArea = playerArea;
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(activateLongPressSpeed, LONG_PRESS_DELAY_MS);
+  }, true);
+
+  document.addEventListener('pointermove', (e) => {
+    if (seekScrubState && e.pointerId === seekScrubState.pointerId) {
+      e.preventDefault();
+      e.stopPropagation();
+      seekScrubState.lastX = e.clientX;
+      if (Math.abs(e.clientX - seekScrubState.startX) > SEEK_DRAG_MARGIN_PX) {
+        seekScrubState.dragged = true;
+      }
+      dispatchSeekMouseEvent(document, 'mousemove', e.clientX, seekScrubState.midY, 1);
+      return;
+    }
+
+    if (longPressTimer !== null && !longPressActive && e.pointerId === longPressPointerId) {
+      if (Math.hypot(e.clientX - longPressStartX, e.clientY - longPressStartY) > LONG_PRESS_MOVE_TOLERANCE_PX) {
+        endLongPressSpeed(false);
+      }
+    }
+  }, true);
+
+  document.addEventListener('pointerup', (e) => {
+    if (seekScrubState && e.pointerId === seekScrubState.pointerId) {
+      e.preventDefault();
+      e.stopPropagation();
+      finishSeekScrub(true, e.clientX);
+      return;
+    }
+
+    if (longPressPointerId !== null && e.pointerId === longPressPointerId) {
+      if (longPressActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        endLongPressSpeed(true);
+      } else {
+        endLongPressSpeed(false);
+      }
+    }
+  }, true);
+
+  document.addEventListener('pointercancel', (e) => {
+    if (isSyntheticContextCancel) return;
+    if (seekScrubState && e.pointerId === seekScrubState.pointerId) {
+      finishSeekScrub(false, seekScrubState.lastX);
+      return;
+    }
+    if (longPressPointerId !== null && e.pointerId === longPressPointerId) {
+      endLongPressSpeed(longPressActive);
+    }
+  }, true);
+
+  document.addEventListener('contextmenu', (e) => {
+    if (!isMobileActive() || getPageType() !== 'watch') return;
+    if (!longPressActive && longPressTimer === null && Date.now() >= suppressPostLongPressClickUntil) return;
+    const el = getEventElement(e.target);
+    if (!el) return;
+    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
+    if (!playerArea || closestFirst(el, SEL.FLOATING_BAR)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  document.addEventListener('mousedown', (e) => {
+    if (isProgrammaticSeekEvent || Date.now() >= suppressGhostSeekMouseUntil) return;
+    if (!isMobileActive() || getPageType() !== 'watch') return;
+    const el = getEventElement(e.target);
+    if (el && resolveSeekInteractive(el, getFloatingBar())) {
+      e.preventDefault();
+      e.stopPropagation();
     }
   }, true);
 
   // 左右エリアでのダブルクリックによるPC版全画面化などの誤動作を防止
   document.addEventListener('dblclick', (e) => {
-    if (!isMobileActive() || getPageType() !== 'watch') return;
+    if (isProgrammaticSeekClick || isProgrammaticSeekEvent || !isMobileActive()) return;
+    if (getPageType() !== 'watch') return;
     if (typeof e.button === 'number' && e.button !== 0) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const el = getEventElement(e.target);
@@ -4670,6 +5130,13 @@
     const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
     if (!playerArea) return;
     if (closestFirst(el, SEL.FLOATING_BAR) || el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) return;
+
+    if (longPressActive || Date.now() < suppressPostLongPressClickUntil) {
+      suppressPostLongPressClickUntil = 0;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
 
     const rect = playerArea.getBoundingClientRect();
     const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
@@ -4709,12 +5176,18 @@
   });
 
   document.addEventListener('click', (e) => {
-    if (isProgrammaticSeekClick || !isMobileActive()) return;
+    if (isProgrammaticSeekClick || isProgrammaticSeekEvent || !isMobileActive()) return;
     if (getPageType() !== 'watch') return;
     if (typeof e.button === 'number' && e.button !== 0) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const el = getEventElement(e.target);
     if (!el) return;
+
+    if (Date.now() < suppressGhostSeekMouseUntil && resolveSeekInteractive(el, getFloatingBar())) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
 
     const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
     if (!playerArea) return;
@@ -4723,6 +5196,13 @@
       cancelPendingSingleTap();
       resetSeekChain();
       scheduleHide();
+      return;
+    }
+
+    if (longPressActive || Date.now() < suppressPostLongPressClickUntil) {
+      suppressPostLongPressClickUntil = 0;
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
 
@@ -4795,12 +5275,35 @@
     });
   }
 
+  ['pause', 'ended'].forEach((eventType) => {
+    document.addEventListener(
+      eventType,
+      (e) => {
+        if (longPressActive && e.target === getVideo()) {
+          endLongPressSpeed(false);
+        }
+      },
+      true
+    );
+  });
+
+  window.addEventListener('blur', () => {
+    endLongPressSpeed(false);
+    if (seekScrubState) finishSeekScrub(false);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      endLongPressSpeed(false);
+      if (seekScrubState) finishSeekScrub(false);
+    }
+  });
+
   function handleViewportModeChange() {
     syncPageType();
     if (!isMobileActive()) {
       clearMobileInlineOverrides();
-      cancelPendingSingleTap();
-      resetSeekChain();
+      resetAllWatchGestures();
       hideControls();
       clearTimeout(savedScrollExpireTimer);
       savedCommonHeaderScroll = null;
