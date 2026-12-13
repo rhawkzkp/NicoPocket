@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NicoPocket
 // @namespace    https://github.com/rhawkzkp/NicoPocket
-// @version      0.3.3
+// @version      0.3.4
 // @description  スマホ版ニコニコ動画からPC版へ自動移行し、PC版（トップ・動画トップ・視聴・検索・ランキング・おすすめ・ショート・新着・マイページ・ユーザー等）をスマホ向けに最適化
 // @author       rhawkzkp
 // @match        https://www.nicovideo.jp/*
@@ -1471,11 +1471,21 @@
     html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child {
       border-radius: 0 !important;
       width: 100% !important;
-      touch-action: manipulation !important;
+      touch-action: pan-y !important;
       -webkit-tap-highlight-color: transparent !important;
       -webkit-touch-callout: none !important;
       user-select: none !important;
       -webkit-user-select: none !important;
+    }
+
+    html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], [data-name="stage"] *, video, canvas),
+    [data-styling-name="fullscreen-target"]:fullscreen .PlayerPresenter > div:first-child,
+    [data-styling-name="fullscreen-target"]:fullscreen .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], [data-name="stage"] *, video, canvas) {
+      -webkit-tap-highlight-color: transparent !important;
+      -webkit-touch-callout: none !important;
+      user-select: none !important;
+      -webkit-user-select: none !important;
+      -webkit-user-drag: none !important;
     }
 
     html[data-nm-page="watch"] [data-styling-name="fullscreen-target"] [data-name="inner"],
@@ -1692,6 +1702,12 @@
       min-height: 0 !important;
       border-radius: 0 !important;
       background: #000 !important;
+      touch-action: none !important;
+    }
+
+    html[data-nm-fullscreen="true"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], video, [data-name="storyboard-content"]),
+    [data-styling-name="fullscreen-target"]:fullscreen .PlayerPresenter > div:first-child :is([data-part="context-trigger"], [data-name="stage"], video, [data-name="storyboard-content"]) {
+      touch-action: none !important;
     }
 
     html[data-nm-fullscreen="true"] [data-styling-name="fullscreen-target"] .PlayerPresenter > div:first-child > div:first-child,
@@ -4599,6 +4615,7 @@
   let longPressTimer = null;
   let longPressActive = false;
   let longPressPointerId = null;
+  let longPressTouchId = null;
   let longPressStartX = 0;
   let longPressStartY = 0;
   let longPressPlayerArea = null;
@@ -4806,6 +4823,42 @@
     }
   }
 
+  function resolveWatchPlayerSurface(el) {
+    if (!el) return null;
+    if (closestFirst(el, SEL.FLOATING_BAR) || el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) {
+      return null;
+    }
+    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
+    if (playerArea) return playerArea;
+    const ctxTrigger = closestFirst(el, SEL.PLAYER_CONTEXT_TRIGGER);
+    if (ctxTrigger) {
+      return closestFirst(ctxTrigger, SEL.PLAYER_TAP_AREA) || ctxTrigger;
+    }
+    return null;
+  }
+
+  function findTouchById(touchList, touchId) {
+    if (!touchList || touchId === null) return null;
+    for (let i = 0; i < touchList.length; i++) {
+      if (touchList[i].identifier === touchId) return touchList[i];
+    }
+    return null;
+  }
+
+  function startLongPressWatch(playerArea, clientX, clientY, pointerId, touchId) {
+    const video = getVideo();
+    if (!video || video.paused || video.ended) return false;
+
+    longPressPointerId = pointerId;
+    longPressTouchId = touchId;
+    longPressStartX = clientX;
+    longPressStartY = clientY;
+    longPressPlayerArea = playerArea;
+    clearTimeout(longPressTimer);
+    longPressTimer = setTimeout(activateLongPressSpeed, LONG_PRESS_DELAY_MS);
+    return true;
+  }
+
   function activateLongPressSpeed() {
     longPressTimer = null;
     if (!isMobileActive() || getPageType() !== 'watch') {
@@ -4866,6 +4919,7 @@
 
     longPressActive = false;
     longPressPointerId = null;
+    longPressTouchId = null;
     longPressStartX = 0;
     longPressStartY = 0;
     longPressPlayerArea = null;
@@ -4961,9 +5015,79 @@
       if (resolveSeekInteractive(el, getFloatingBar())) {
         // タッチ操作でのスクロールや遅延互換 click/mousedown を抑止し、ポインター橋渡し側だけで制御する
         e.preventDefault();
+        return;
+      }
+      if (e.touches && e.touches.length > 1) {
+        if (longPressTimer !== null || longPressActive) {
+          endLongPressSpeed(longPressActive);
+        }
+        return;
+      }
+      const playerArea = resolveWatchPlayerSurface(el);
+      if (!playerArea) return;
+      const touch = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
+      if (!touch) return;
+      if (longPressTimer !== null || longPressActive) {
+        if (longPressTouchId === null) {
+          longPressTouchId = touch.identifier;
+        }
+        return;
+      }
+      if (longPressPointerId === null) {
+        startLongPressWatch(playerArea, touch.clientX, touch.clientY, null, touch.identifier);
       }
     },
     { capture: true, passive: false }
+  );
+
+  document.addEventListener(
+    'touchmove',
+    (e) => {
+      if (longPressTouchId === null) return;
+      const touch =
+        findTouchById(e.touches, longPressTouchId) || findTouchById(e.changedTouches, longPressTouchId);
+      if (!touch) return;
+      if (longPressActive) {
+        if (e.cancelable) e.preventDefault();
+      } else if (
+        longPressTimer !== null &&
+        Math.hypot(touch.clientX - longPressStartX, touch.clientY - longPressStartY) > LONG_PRESS_MOVE_TOLERANCE_PX
+      ) {
+        endLongPressSpeed(false);
+      }
+    },
+    { capture: true, passive: false }
+  );
+
+  document.addEventListener(
+    'touchend',
+    (e) => {
+      if (longPressTouchId === null) return;
+      const matched =
+        (e.touches && e.touches.length === 0) || Boolean(findTouchById(e.changedTouches, longPressTouchId));
+      if (!matched) return;
+      if (longPressActive) {
+        if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
+        endLongPressSpeed(true);
+      } else {
+        endLongPressSpeed(false);
+      }
+    },
+    { capture: true, passive: false }
+  );
+
+  document.addEventListener(
+    'touchcancel',
+    (e) => {
+      if (longPressTouchId === null) return;
+      const matched =
+        (e.touches && e.touches.length === 0) || Boolean(findTouchById(e.changedTouches, longPressTouchId));
+      if (matched) {
+        endLongPressSpeed(longPressActive);
+      }
+    },
+    { capture: true, passive: true }
   );
 
   document.addEventListener('pointerdown', (e) => {
@@ -5022,30 +5146,35 @@
 
     if (getPageType() !== 'watch') return;
 
-    // マルチタッチ時は長押し倍速タイマーを解除する
-    if (longPressTimer !== null && e.pointerId !== longPressPointerId) {
-      endLongPressSpeed(false);
+    const playerArea = resolveWatchPlayerSurface(el);
+    if (playerArea && e.pointerType !== 'mouse') {
+      // Zag.js の context-trigger へタッチ pointerdown を渡さず、700ms 長押しメニューの起動を防ぐ
+      e.stopPropagation();
+    }
+
+    if (
+      longPressTouchId !== null &&
+      longPressPointerId === null &&
+      !longPressActive &&
+      e.pointerType === 'touch' &&
+      e.isPrimary !== false
+    ) {
+      longPressPointerId = e.pointerId;
       return;
     }
 
-    if (longPressActive) return;
+    // マルチタッチ時は長押し倍速タイマーを解除する
+    if ((longPressTimer !== null || longPressActive) && longPressPointerId !== null && e.pointerId !== longPressPointerId) {
+      endLongPressSpeed(longPressActive);
+      return;
+    }
+
+    if (longPressActive || !playerArea) return;
     if (e.isPrimary === false) return;
     if (typeof e.button === 'number' && e.button !== 0) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 
-    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
-    if (!playerArea) return;
-    if (el.closest(SEL.PLAYER_INTERACTIVE_IGNORE)) return;
-
-    const video = getVideo();
-    if (!video || video.paused || video.ended) return;
-
-    longPressPointerId = e.pointerId;
-    longPressStartX = e.clientX;
-    longPressStartY = e.clientY;
-    longPressPlayerArea = playerArea;
-    clearTimeout(longPressTimer);
-    longPressTimer = setTimeout(activateLongPressSpeed, LONG_PRESS_DELAY_MS);
+    startLongPressWatch(playerArea, e.clientX, e.clientY, e.pointerId, null);
   }, true);
 
   document.addEventListener('pointermove', (e) => {
@@ -5093,20 +5222,68 @@
       return;
     }
     if (longPressPointerId !== null && e.pointerId === longPressPointerId) {
+      if (longPressTouchId !== null) {
+        // 長押し等でブラウザが pointercancel を先に出しても、指が画面に触れている間は touchend / touchcancel 側で終端する
+        longPressPointerId = null;
+        return;
+      }
       endLongPressSpeed(longPressActive);
     }
   }, true);
 
-  document.addEventListener('contextmenu', (e) => {
-    if (!isMobileActive() || getPageType() !== 'watch') return;
-    if (!longPressActive && longPressTimer === null && Date.now() >= suppressPostLongPressClickUntil) return;
-    const el = getEventElement(e.target);
-    if (!el) return;
-    const playerArea = closestFirst(el, SEL.PLAYER_TAP_AREA);
-    if (!playerArea || closestFirst(el, SEL.FLOATING_BAR)) return;
-    e.preventDefault();
-    e.stopPropagation();
-  }, true);
+  window.addEventListener(
+    'contextmenu',
+    (e) => {
+      if (!isMobileActive() || getPageType() !== 'watch') return;
+      const el = getEventElement(e.target);
+      const onPlayerSurface = el ? Boolean(resolveWatchPlayerSurface(el)) : false;
+      const duringActiveGesture =
+        Boolean(seekScrubState) ||
+        longPressActive ||
+        longPressTimer !== null ||
+        Date.now() < suppressPostLongPressClickUntil;
+      if (
+        onPlayerSurface ||
+        (duringActiveGesture && (!el || (!closestFirst(el, SEL.FLOATING_BAR) && !el.closest(SEL.PLAYER_INTERACTIVE_IGNORE))))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+
+  ['selectstart', 'dragstart'].forEach((eventType) => {
+    document.addEventListener(
+      eventType,
+      (e) => {
+        if (!isMobileActive() || getPageType() !== 'watch') return;
+        const el = getEventElement(e.target);
+        if (el && (seekScrubState || resolveWatchPlayerSurface(el))) {
+          e.preventDefault();
+        }
+      },
+      true
+    );
+  });
+
+  window.addEventListener(
+    'scroll',
+    (e) => {
+      if (longPressTimer === null || longPressActive) return;
+      const t = e.target;
+      const affectsPlayer =
+        t === window ||
+        t === document ||
+        t === document.documentElement ||
+        t === document.body ||
+        (longPressPlayerArea && t && typeof t.contains === 'function' && t.contains(longPressPlayerArea));
+      if (affectsPlayer) {
+        endLongPressSpeed(false);
+      }
+    },
+    { capture: true, passive: true }
+  );
 
   document.addEventListener('mousedown', (e) => {
     if (isProgrammaticSeekEvent || Date.now() >= suppressGhostSeekMouseUntil) return;
